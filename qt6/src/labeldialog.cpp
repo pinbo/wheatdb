@@ -47,7 +47,7 @@ const QStringList &placeNames()
 LabelDialog::LabelDialog(Database &db, qint64 trialId, const QString &trialCode, QWidget *parent)
     : QDialog(parent), m_db(db), m_trialId(trialId), m_trialCode(trialCode)
 {
-    setWindowTitle(u"Labels for "_s + trialCode);
+    setWindowTitle(trialId ? u"Labels for "_s + trialCode : u"Labels for %1 Plots from Search"_s.arg(db.subset().plots));
     resize(1120, 760);
 
     m_delay = new QTimer(this);

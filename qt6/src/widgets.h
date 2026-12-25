@@ -76,9 +76,13 @@ public:
     void clearFilters() { m_header->clearFilters(); }
     QColor scaleColor(const QModelIndex &index) const; // invalid if the cell has none
 
-    // Asks for a file and writes the rows shown. Column names replace the headers if given.
-    void exportCsv(const QString &fileName, const QStringList &columnNames = {});
-    qsizetype writeCsv(const QString &path, const QStringList &columnNames = {}); // returns the number of rows
+    bool isFiltered() const { return !filters().isEmpty(); }
+    QList<qint64> matchingIds() const; // of all rows that match the filters, also those not shown
+
+    // Asks for a file and writes the rows that match. Column names replace the headers if given.
+    void exportCsv(const QString &fileName, const QStringList &columnNames = {}, bool selectedOnly = false);
+    qsizetype writeCsv(const QString &path, const QStringList &columnNames = {},
+                       bool selectedOnly = false); // returns the number of rows
 
 signals:
     void filtered(); // also after new rows

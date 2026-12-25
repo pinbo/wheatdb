@@ -4,11 +4,11 @@
 
 #include <QDialog>
 
-class QListWidget;
 class QSpinBox;
 class QStackedWidget;
 class QTableWidget;
 class QTableWidgetItem;
+class TrialChooser;
 
 // Plans a trial: details, entries and checks, design and layout.
 class TrialDesignDialog : public QDialog {
@@ -80,6 +80,7 @@ class AnalysisPage : public Page {
 public:
     explicit AnalysisPage(Database &db);
     void refresh() override;
+    void useSubset();
 
 signals:
     void newTrialRequested(const QList<qint64> &germplasmIds);
@@ -88,7 +89,7 @@ private:
     void analyse();
     void advance();
 
-    QListWidget *m_trials;
+    TrialChooser *m_trials;
     QCheckBox *m_percent;
     DataTable *m_entries;
     DataTable *m_traits;

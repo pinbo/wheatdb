@@ -65,6 +65,12 @@ QString nextCode(const Rows &codes, const QString &prefix, int width)
     return prefix + u"%1"_s.arg(last + 1, width, 10, QChar(u'0'));
 }
 
+// The plus sign keeps SQLite from going through the whole subset for every trial.
+QString inSubset(bool subsetOnly)
+{
+    return subsetOnly ? u" AND +p.plot_id IN (SELECT plot_id FROM temp.subset_plots)"_s : QString();
+}
+
 QString idList(const QList<qint64> &ids)
 {
     QStringList texts;
@@ -717,21 +723,21 @@ void Database::setOutlier(qint64 plotId, qint64 traitId, bool outlier)
     });
 }
 
-QList<Trait> Database::measuredTraits(const QList<qint64> &trialIds)
+QList<Trait> Database::measuredTraits(const QList<qint64> &trialIds, bool subsetOnly)
 {
     QList<Trait> measured;
     for (const Trait &t : traits()) {
         if (!t.isText && scalar(uR"(
                 SELECT EXISTS (SELECT 1 FROM plots p JOIN current_observations o ON o.plot_id = p.plot_id
                                WHERE p.trial_id IN (%1) AND o.trait_id = ? AND o.value_numeric IS NOT NULL
-                                 AND o.is_outlier = 0)
-            )"_s.arg(idList(trialIds)), {t.id}).toBool())
+                                 AND o.is_outlier = 0%2)
+            )"_s.arg(idList(trialIds), inSubset(subsetOnly)), {t.id}).toBool())
             measured << t;
     }
     return measured;
 }
 
-Analysis Database::analyse(const QList<qint64> &trialIds, const QList<qint64> &traitIds)
+Analysis Database::analyse(const QList<qint64> &trialIds, const QList<qint64> &traitIds, bool subsetOnly)
 {
     Analysis result;
     struct TrialData {
@@ -752,7 +758,7 @@ Analysis Database::analyse(const QList<qint64> &trialIds, const QList<qint64> &t
         each(uR"(
             SELECT p.plot_id, p.germplasm_id, g.designation, p.is_check, p.rep, p.block, g.stage, g.species
             FROM plots p JOIN germplasm g ON p.germplasm_id = g.germplasm_id WHERE p.trial_id = ?
-        )"_s, {trialId}, [&](const QVariantList &p) {
+        )"_s + inSubset(subsetOnly), {trialId}, [&](const QVariantList &p) {
             const qint64 germplasmId = p[1].toLongLong();
             if (!entryIndex.contains(germplasmId)) {
                 entryIndex.insert(germplasmId, int(result.entries.size()));
@@ -777,7 +783,7 @@ Analysis Database::analyse(const QList<qint64> &trialIds, const QList<qint64> &t
             SELECT o.plot_id, o.trait_id, o.value_numeric, o.is_outlier
             FROM plots p JOIN current_observations o ON o.plot_id = p.plot_id
             WHERE p.trial_id = ? AND o.value_numeric IS NOT NULL
-        )"_s + chosenTraits, {trialId}, [&](const QVariantList &o) {
+        )"_s + chosenTraits + inSubset(subsetOnly), {trialId}, [&](const QVariantList &o) {
             if (o[3].toBool()) {
                 ++result.outliers;
                 return;
@@ -834,7 +840,8 @@ Analysis Database::analyse(const QList<qint64> &trialIds, const QList<qint64> &t
 
 // ---- seed ----
 
-QList<ChartRecord> Database::chartRecords(const QList<qint64> &trialIds, const QList<qint64> &traitIds, int *outliers)
+QList<ChartRecord> Database::chartRecords(const QList<qint64> &trialIds, const QList<qint64> &traitIds, int *outliers,
+                                          bool subsetOnly)
 {
     if (outliers)
         *outliers = 0;
@@ -851,8 +858,8 @@ QList<ChartRecord> Database::chartRecords(const QList<qint64> &trialIds, const Q
         JOIN trials t ON p.trial_id = t.trial_id
         JOIN germplasm g ON p.germplasm_id = g.germplasm_id
         LEFT JOIN locations l ON t.location_id = l.location_id
-        WHERE p.trial_id IN (%1) ORDER BY p.plot_id
-    )"_s.arg(chosen), {}, [&](const QVariantList &r) {
+        WHERE p.trial_id IN (%1)%2 ORDER BY p.plot_id
+    )"_s.arg(chosen, inSubset(subsetOnly)), {}, [&](const QVariantList &r) {
         places.insert(r[0].toLongLong(), records.size());
         records << ChartRecord{r[1].toLongLong(), r[2].toString(), shared(r[3]), shared(r[4]), shared(r[5]),
                                shared(r[6]), shared(r[7]), shared(r[8]), shared(r[9]), shared(r[10]),
@@ -861,8 +868,8 @@ QList<ChartRecord> Database::chartRecords(const QList<qint64> &trialIds, const Q
     each(uR"(
         SELECT o.plot_id, o.trait_id, o.value_numeric, o.is_outlier
         FROM plots p JOIN current_observations o ON o.plot_id = p.plot_id
-        WHERE p.trial_id IN (%1) AND o.trait_id IN (%2) AND o.value_numeric IS NOT NULL
-    )"_s.arg(chosen, idList(traitIds)), {}, [&](const QVariantList &r) {
+        WHERE p.trial_id IN (%1) AND o.trait_id IN (%2) AND o.value_numeric IS NOT NULL%3
+    )"_s.arg(chosen, idList(traitIds), inSubset(subsetOnly)), {}, [&](const QVariantList &r) {
         if (!r[3].toBool())
             records[places[r[0].toLongLong()]].values.insert(r[1].toLongLong(), r[2].toDouble());
         else if (outliers)

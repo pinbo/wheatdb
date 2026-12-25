@@ -44,7 +44,8 @@ with *Save As* rather than in Finder while the app is open.
 9. **Markers**: import KASP plates and view lines × markers, colored by favorable allele.
 10. **Traits**, **Locations**, **Marker List**: definitions used everywhere else.
 11. **History**: edits, imports and deletions, with old and new values for edits.
-12. **SQL**: the commands the program runs, and a place to run your own.
+12. **Search**: find plots or lines in all trials, then export, analyze, chart or label just those.
+13. **SQL**: the commands the program runs, and a place to run your own.
 
 ## Pedigree trees
 
@@ -53,6 +54,32 @@ exports to PDF or PNG. Recorded parents are used where they exist; otherwise the
 `A / B`, `A / B // C`, `A/B//C/3/D`, brackets, `A*2 / B` and `2*A / B`. Lines are matched by name, ignoring
 upper and lower case, so spell a parent the same way everywhere (`TAM 112`, not `TAM112`).
 Names that contain a slash are read as crosses.
+
+## Search
+
+The **Search** tab finds *Plots* or *Lines* in the whole database. Add conditions on the line, trial, plot, traits and
+markers; all of them must be met. In a field box, type a part of a name to find a trait or marker.
+
+- *is one of* takes a list: paste a column from Excel, or type names with commas. Names that are not in the database
+  are listed next to the *Search* button.
+- *contains* accepts alternatives: `TAM | Jagger`. *is between* takes `80..95`.
+- **Plots**: each plot must meet the conditions, such as a yield of at least 100 in that plot.
+- **Lines**: a condition on a trait is about the simple mean of the line's plots, and only plots that meet the conditions
+  on trials and plots count. For example, *Harvest year is 2025* and *Grain yield is at least 100* finds the lines that
+  averaged 100 or more in 2025.
+- Values marked as outliers are left out. Column filters narrow the result further.
+- *Save* keeps a search under a name, for any database.
+
+The buttons below the table use all rows that match, or tick *Use only the selected rows*:
+
+- *Analyze* and *Charts* open those tabs with *Only the ... plots from Search* ticked. Untick it to return to whole trials.
+- *Labels* makes labels for these plots, from one or many trials.
+- *New Trial* starts a trial with these lines, and *Pedigree Tree* draws them.
+- *Export CSV* saves the table. A file with plots can be imported again.
+
+To pick the best lines, search for *Lines*. Plots that were chosen by their own yield give means that are too high, and the
+app warns about it. The subset is kept until the next one is made or another database is opened. In the **SQL** tab
+it is the table `subset_plots`.
 
 ## Charts
 

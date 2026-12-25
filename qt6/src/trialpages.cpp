@@ -4,6 +4,7 @@
 #include "dialogs.h"
 #include "importdialog.h"
 #include "labeldialog.h"
+#include "trialchooser.h"
 #include "widgets.h"
 
 #include <QCheckBox>
@@ -17,7 +18,6 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
-#include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
@@ -668,16 +668,8 @@ void TrialsPage::exportFieldBook()
 
 AnalysisPage::AnalysisPage(Database &db) : Page(db)
 {
-    m_trials = new QListWidget;
-    m_trials->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    connect(m_trials, &QListWidget::itemSelectionChanged, this, &AnalysisPage::analyse);
-    auto *left = new QWidget;
-    auto *leftLayout = new QVBoxLayout(left);
-    leftLayout->setContentsMargins(0, 0, 0, 0);
-    auto *hint = new QLabel(u"Select one trial, or several (Cmd/Ctrl-click) to combine them:"_s);
-    hint->setWordWrap(true);
-    leftLayout->addWidget(hint);
-    leftLayout->addWidget(m_trials);
+    m_trials = new TrialChooser(db, u"Select one trial, or several (Cmd/Ctrl-click) to combine them:"_s);
+    connect(m_trials, &TrialChooser::changed, this, &AnalysisPage::analyse);
 
     m_entries = new DataTable(u"line_means"_s);
     m_traits = new DataTable(u"trait_statistics"_s);
@@ -721,7 +713,7 @@ AnalysisPage::AnalysisPage(Database &db) : Page(db)
     right->setStretchFactor(0, 3);
     right->setStretchFactor(1, 1);
     auto *splitter = new QSplitter;
-    splitter->addWidget(left);
+    splitter->addWidget(m_trials);
     splitter->addWidget(right);
     splitter->setStretchFactor(1, 1);
     splitter->setSizes({240, 900});
@@ -747,31 +739,20 @@ AnalysisPage::AnalysisPage(Database &db) : Page(db)
 
 void AnalysisPage::refresh()
 {
-    QList<qint64> selected;
-    for (const QListWidgetItem *item : m_trials->selectedItems())
-        selected << item->data(Qt::UserRole).toLongLong();
-    attempt(this, u"Database Error"_s, [&] {
-        const QSignalBlocker blocker(m_trials);
-        m_trials->clear();
-        for (const QVariantList &t : m_db.trials()) {
-            auto *item = new QListWidgetItem(t[1].toString(), m_trials);
-            item->setData(Qt::UserRole, t[0]);
-            item->setToolTip(u"%1, %2"_s.arg(t[3].toString(), t[2].toString()));
-            item->setSelected(selected.contains(t[0].toLongLong()));
-        }
-        if (m_trials->selectedItems().isEmpty() && m_trials->count() > 0)
-            m_trials->item(0)->setSelected(true);
-    });
+    m_trials->refresh();
     analyse();
+}
+
+void AnalysisPage::useSubset()
+{
+    m_trials->useSubset();
 }
 
 void AnalysisPage::analyse()
 {
-    QList<qint64> ids;
-    for (const QListWidgetItem *item : m_trials->selectedItems())
-        ids << item->data(Qt::UserRole).toLongLong();
+    const QList<qint64> ids = m_trials->trials();
     attempt(this, u"Analysis Error"_s, [&] {
-        const Analysis a = m_db.analyse(ids);
+        const Analysis a = m_db.analyse(ids, {}, m_trials->subsetOnly());
         const QList<double> index = selectionIndex(a);
         QList<int> order(a.entries.size());
         std::iota(order.begin(), order.end(), 0);
@@ -837,7 +818,7 @@ void AnalysisPage::analyse()
             item->setData(TraitRole, m_traits->rowId(r));
         }
 
-        QStringList notes = a.notes;
+        QStringList notes = m_trials->subsetNotes() + a.notes;
         if (std::any_of(a.fits.cbegin(), a.fits.cend(), [](const Fit &f) { return f.connected && f.errorDf < 6; }))
             notes << u"Fewer than 6 error degrees of freedom: treat CV, LSD, heritability and P as rough guides only."_s;
         if (!a.entries.isEmpty() && std::none_of(a.entries.cbegin(), a.entries.cend(), [](const auto &e) { return e.check; }))

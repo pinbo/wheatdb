@@ -565,7 +565,25 @@ qint64 DataTable::selectedId() const
     return ids.size() == 1 ? ids[0] : 0;
 }
 
-qsizetype DataTable::writeCsv(const QString &path, const QStringList &columnNames)
+QList<qint64> DataTable::matchingIds() const
+{
+    QList<qint64> ids;
+    if (!m_partial) {
+        for (int r = 0; r < rowCount(); ++r) {
+            if (!isRowHidden(r))
+                ids << rowId(r);
+        }
+        return ids;
+    }
+    m_source([&, filters = filters()](const QVariantList &row) {
+        if (std::all_of(filters.cbegin(), filters.cend(),
+                        [&](const auto &f) { return matchesFilter(cellText(row.value(f.first + 1)), f.second); }))
+            ids << row[0].toLongLong();
+    });
+    return ids;
+}
+
+qsizetype DataTable::writeCsv(const QString &path, const QStringList &columnNames, bool selectedOnly)
 {
     QSaveFile file(path);
     const auto write = [&](const QByteArray &text) {
@@ -580,9 +598,9 @@ qsizetype DataTable::writeCsv(const QString &path, const QStringList &columnName
     write("\xEF\xBB\xBF" + csvLine(cells).toUtf8()); // the mark makes Excel read the file as UTF-8
 
     qsizetype count = 0;
-    if (!m_partial) {
+    if (!m_partial || selectedOnly) {
         for (int r = 0; r < rowCount(); ++r) {
-            if (isRowHidden(r))
+            if (isRowHidden(r) || (selectedOnly && !selectionModel()->isRowSelected(r)))
                 continue;
             cells.clear();
             for (int c = 0; c < columnCount(); ++c)
@@ -618,14 +636,14 @@ qsizetype DataTable::writeCsv(const QString &path, const QStringList &columnName
     return count;
 }
 
-void DataTable::exportCsv(const QString &fileName, const QStringList &columnNames)
+void DataTable::exportCsv(const QString &fileName, const QStringList &columnNames, bool selectedOnly)
 {
     const QString path = QFileDialog::getSaveFileName(this, u"Export CSV"_s, fileName, u"CSV Files (*.csv)"_s);
     if (path.isEmpty())
         return;
     qsizetype count = 0;
-    if (attempt(this, u"Export Error"_s, [&] { count = writeCsv(path, columnNames); }))
-        showResult(this, u"Export Complete"_s, (count < totalRows() ? u"Saved the %1 rows that match the filters (of %2) to:\n%3"_s
+    if (attempt(this, u"Export Error"_s, [&] { count = writeCsv(path, columnNames, selectedOnly); }))
+        showResult(this, u"Export Complete"_s, (count < totalRows() ? u"Saved %1 of %2 rows to:\n%3"_s
                                                     .arg(count).arg(totalRows()).arg(path)
                                               : u"Saved %1 rows to:\n%2"_s.arg(count).arg(path)));
 }

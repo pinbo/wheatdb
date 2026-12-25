@@ -61,6 +61,8 @@ private slots:
 
         const auto same = [&] {
             QCOMPARE(part.matchingRows(), whole.shownRows());
+            QCOMPARE(part.matchingIds(), whole.matchingIds());
+            QCOMPARE(part.matchingIds().size(), part.matchingRows());
             QCOMPARE(names(part), names(whole).first(std::min<qsizetype>(100, whole.shownRows())));
             QCOMPARE(saved(part), saved(whole));
         };
@@ -101,6 +103,15 @@ private slots:
         table.setRows(headers, {{1, u"x"_s, 1, u"a"_s}, {2, u"y"_s, 2, u"b"_s}});
         QCOMPARE(table.totalRows(), 2);
         QCOMPARE(table.countText(), u"1 of 2 rows"_s);
+        filter(table, 2, {});
+        table.selectRow(1);
+        QCOMPARE(table.selectedIds(), QList<qint64>{2});
+        const QString path = m_dir.filePath(u"selected.csv"_s);
+        QCOMPARE(table.writeCsv(path, {}, true), 1);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray text = file.readAll();
+        QVERIFY(text.contains("y,2,b") && !text.contains("x,1,a"));
     }
 };
 

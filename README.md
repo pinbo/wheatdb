@@ -11,6 +11,8 @@ Written in C++ with Qt 6.
 - **Trials**: RCBD, augmented, alpha-lattice and unreplicated designs, field maps and field books
 - **Import** from CSV and Excel (`.xls`, `.xlsx`): your own trial templates, or T3/BreedBase files for trials,
   accessions and phenotypes
+- **Search**: find plots or lines by any mix of trial, line, trait and marker conditions, then export, analyze, chart or
+  label just those
 - **Analysis**: adjusted means, LSD, CV, heritability and a selection index, over one or several trials
 - **Charts**: box plots, histograms, scatter plots, ranked means and trait correlations
 - **Markers**: KASP plates, and a lines × markers view colored by favorable allele

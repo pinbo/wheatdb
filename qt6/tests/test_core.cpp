@@ -1042,6 +1042,149 @@ private slots:
         QCOMPARE(matchAllele(u"T"_s, {}), MarkerMatch::Unknown);
     }
 
+    void searching()
+    {
+        QTemporaryDir dir;
+        Database db(dir.filePath(u"a.sqlite"_s));
+        const QByteArray header = "plot_barcode,designation,pedigree,rep,range_row,pass_col,is_check,GY_BUAC,HT_CM\n";
+        TrialInfo one = trial(), two = trial();
+        two.code = u"T2"_s;
+        two.harvestYear = 2025;
+        two.locationCode = u"DAV"_s;
+        two.locationName = u"Davis"_s;
+        db.importFieldBook(csv(header + "A1,TAM_1,X/Y,1,1,1,1,80,90\nA2,Line 2,TAM_1/Z,1,1,2,0,100,\n"
+                                        "A3,TAM_1,X/Y,2,2,1,1,90,95\nA4,Line 2,TAM_1/Z,2,2,2,0,60,85\n"), one);
+        db.importFieldBook(csv(header + "B1,TAM_1,X/Y,1,1,1,1,70,80\nB2,TAMX1,,1,1,2,0,120,100\n"), two);
+        db.save(u"germplasm"_s, 0, {{u"designation"_s, u"No plots"_s}});
+        db.importKasp(csv("designation,marker_name,allele_call\nTAM_1,Wsm2_KASP,+\nLine 2,Wsm2_KASP,-\n"));
+        using C = SearchCondition;
+        const auto find = [&](bool lines, const QList<C> &conditions) {
+            const auto found = db.search({lines, conditions});
+            QStringList names;
+            db.foundRows(found, [&](const QVariantList &row) { names << row[lines ? 1 : 4].toString(); });
+            return names.join(u' ');
+        };
+        const QString yield = u"trait.GY_BUAC"_s, height = u"trait.HT_CM"_s, name = u"line.designation"_s;
+
+        // Plots, sorted by year, trial and place
+        QCOMPARE(find(false, {}), u"A1 A2 A3 A4 B1 B2"_s);
+        QCOMPARE(find(false, {{name, C::Contains, u"tam_"_s}}), u"A1 A3 B1"_s); // _ is no wildcard
+        QCOMPARE(find(false, {{name, C::Contains, u"X1 | line"_s}}), u"A2 A4 B2"_s);
+        QCOMPARE(find(false, {{name, C::NotContains, u"line"_s}}), u"A1 A3 B1 B2"_s);
+        QCOMPARE(find(false, {{name, C::OneOf, u"line 2\nTAMX1, Nobody"_s}}), u"A2 A4 B2"_s);
+        QCOMPARE(db.search({false, {{name, C::OneOf, u"line 2\nTAMX1, Nobody"_s}}}).unknown, QStringList{u"Nobody"_s});
+        QCOMPARE(find(false, {{name, C::NotOneOf, u"line 2;tam_1"_s}}), u"B2"_s);
+        QCOMPARE(find(false, {{u"line.pedigree"_s, C::Blank, {}}}), u"B2"_s);
+        QCOMPARE(find(false, {{u"line.pedigree"_s, C::IsNot, u"x/y"_s}}), u"A2 A4 B2"_s); // blank is not X/Y either
+        QCOMPARE(find(false, {{u"trial.year"_s, C::OneOf, u"2025, 2020"_s}}), u"B1 B2"_s);
+        QCOMPARE(find(false, {{u"trial.location"_s, C::Is, u"davis"_s}, {u"plot.check"_s, C::Is, u"no"_s}}), u"B2"_s);
+        QCOMPARE(find(false, {{yield, C::AtLeast, u"90"_s}}), u"A2 A3 B2"_s);
+        QCOMPARE(find(false, {{yield, C::MoreThan, u"90"_s}}), u"A2 B2"_s);
+        QCOMPARE(find(false, {{yield, C::AtLeast, u"70"_s}, {height, C::LessThan, u"95"_s}}), u"A1 B1"_s);
+        for (const QString &range : {u"70..90"_s, u"90 - 70"_s, u"70-90"_s, u"70 to 90"_s, u"70, 90"_s})
+            QCOMPARE(find(false, {{yield, C::Between, range}}), u"A1 A3 B1"_s);
+        QCOMPARE(find(false, {{yield, C::Between, u"-5..-1"_s}}), QString());
+        QCOMPARE(find(false, {{height, C::Blank, {}}}), u"A2"_s);
+        QCOMPARE(find(false, {{u"marker.Wsm2_KASP"_s, C::Is, u"+"_s}}), u"A1 A3 B1"_s);
+        QCOMPARE(find(false, {{name, C::Is, u"x' OR 1=1 --"_s}}), QString());
+        for (const C &bad : {C{yield, C::AtLeast, u"high"_s}, C{name, C::Contains, {}}, C{u"trait.NONE"_s, C::Blank, {}},
+                             C{yield, C::Between, u"80"_s}})
+            QVERIFY_THROWS_EXCEPTION(Error, db.search({false, {bad}}));
+
+        // Lines, by the mean of their plots that meet the other conditions
+        const auto lines = [&](const QList<C> &conditions) {
+            QStringList list;
+            db.foundRows(db.search({true, conditions}), [&](const QVariantList &row) {
+                list << u"%1:%2:%3"_s.arg(row[1].toString(), row[6].toString(), row.size() > 8 ? row[8].toString() : QString());
+            });
+            return list.join(u' ');
+        };
+        QCOMPARE(lines({}), u"Line 2:2:80 No plots:0: TAMX1:1:120 TAM_1:3:80"_s);
+        QCOMPARE(lines({{yield, C::MoreThan, u"80"_s}}), u"TAMX1:1:120"_s);
+        QCOMPARE(lines({{yield, C::AtLeast, u"85"_s}, {u"trial.code"_s, C::Is, u"T1"_s}}), u"TAM_1:2:85"_s);
+        QCOMPARE(lines({{u"trial.year"_s, C::Is, u"2025"_s}}), u"TAMX1:1:120 TAM_1:1:70"_s);
+        QCOMPARE(lines({{yield, C::Blank, {}}}).left(8), u"No plots"_s);
+
+        // An outlier does not count.
+        const qint64 plotA2 = 2;
+        db.setOutlier(plotA2, value(db.path(), u"SELECT trait_id FROM traits WHERE trait_code = 'GY_BUAC'"_s).toLongLong(), true);
+        QCOMPARE(find(false, {{yield, C::AtLeast, u"100"_s}}), u"B2"_s);
+        QCOMPARE(lines({{name, C::Is, u"Line 2"_s}}), u"Line 2:2:60"_s);
+        db.setOutlier(plotA2, value(db.path(), u"SELECT trait_id FROM traits WHERE trait_code = 'GY_BUAC'"_s).toLongLong(), false);
+
+        // The subset limits analysis, charts and labels.
+        QList<qint64> trialIds;
+        for (const QVariantList &t : db.trials())
+            trialIds << t[0].toLongLong();
+        const qint64 trait = db.measuredTraits(trialIds)[0].id;
+        auto found = db.search({false, {}});
+        db.setSubset(found);
+        QCOMPARE(db.subset().plots, 6);
+        const Analysis all = db.analyse(trialIds), same = db.analyse(trialIds, {}, true);
+        QCOMPARE(same.entries.size(), all.entries.size());
+        QCOMPARE(same.fits[0].mean, all.fits[0].mean);
+        QCOMPARE(same.fits[0].lsd, all.fits[0].lsd); // QCOMPARE takes NaN as equal to NaN
+        found = db.search({false, {{u"trial.code"_s, C::Is, u"T1"_s}, {u"plot.rep"_s, C::Is, u"1"_s}}});
+        db.setSubset(found);
+        QVERIFY(db.subset().plots == 2 && !db.subset().byValue && db.subsetTrials().size() == 1);
+        QCOMPARE(db.chartRecords(trialIds, {trait}, nullptr, true).size(), 2);
+        QCOMPARE(db.analyse(trialIds, {}, true).entries.size(), 2);
+        QCOMPARE(db.measuredTraits({trialIds[1]}, true).size(), 0);
+        QCOMPARE(db.labelData(0).rows.size(), 2);
+        QCOMPARE(db.labelData(trialIds[0]).rows.size(), 4); // of a trial as before
+        // Chosen rows
+        found = db.search({true, {{u"trial.code"_s, C::Is, u"T1"_s}}});
+        const QList<qint64> tam{db.germplasmId(u"TAM_1"_s)};
+        db.setSubset(found, &tam);
+        QCOMPARE(db.subset().plots, 2); // not the plot in T2
+        QCOMPARE(db.foundLines(found).size(), 2);
+        found = db.search({false, {{yield, C::AtLeast, u"1"_s}}});
+        const QList<qint64> plots{1, 3, 5};
+        db.setSubset(found, &plots);
+        QVERIFY(db.subset().plots == 3 && db.subset().byValue);
+        QCOMPARE(db.foundLines(found, &plots), tam);
+
+        const auto fields = db.searchFields(true);
+        QCOMPARE(std::count_if(fields.cbegin(), fields.cend(), [](const auto &f) { return f.level == SearchField::Trait; }), 2);
+        QCOMPARE(std::count_if(fields.cbegin(), fields.cend(), [](const auto &f) { return f.level == SearchField::Marker; }), 1);
+
+        // A file with the plots found, with the column names of the Search tab, can be imported.
+        found = db.search({false, {}});
+        QByteArray out = "trial_code,harvest_year,location,plot_barcode,plot_number,entry_number,designation,pedigree,stage,"
+                         "is_check,rep,block,range_row,pass_col";
+        for (const Trait &t : found.traits)
+            out += ',' + t.code.toUtf8();
+        QStringList exported;
+        db.foundRows(found, [&](const QVariantList &row) {
+            QStringList cells;
+            for (const QVariant &v : row.sliced(1))
+                cells << v.toString();
+            exported << cells.join(u',');
+        });
+        const Table file = readTable(csv(out + '\n' + exported.join(u'\n').toUtf8() + '\n'));
+        {
+            Database other(dir.filePath(u"c.sqlite"_s));
+            QStringList warnings, again;
+            QCOMPARE(other.importPlots(applyTemplate(file, suggestTemplate(file.columns, other.traits())), u"file"_s, {}, 0,
+                                       &warnings).plots, 6);
+            other.foundRows(other.search({}), [&](const QVariantList &row) {
+                QStringList cells;
+                for (const QVariant &v : row.sliced(1))
+                    cells << v.toString();
+                again << cells.join(u',');
+            });
+            QCOMPARE(again, exported);
+        }
+
+        // Saved and read again
+        const Search search{true, {{yield, C::Between, u"1..2"_s}, {name, C::NotBlank, {}}}};
+        const Search copy = searchFromJson(toJson(search));
+        QVERIFY(copy.lines && copy.conditions.size() == 2 && copy.conditions[0].test == C::Between
+                && copy.conditions[0].value == u"1..2"_s && copy.conditions[1].field == name);
+        db.createNew(dir.filePath(u"b.sqlite"_s));
+        QCOMPARE(db.subset().plots, 0);
+    }
+
     void manualSql()
     {
         QTemporaryDir dir;

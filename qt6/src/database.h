@@ -3,11 +3,13 @@
 #include "chartdata.h"
 #include "design.h"
 #include "pedigree.h"
+#include "search.h"
 #include "sql.h"
 #include "statistics.h"
 #include "tablereader.h"
 
 #include <QHash>
+#include <QSet>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QVariantList>
@@ -157,7 +159,8 @@ public:
     QHash<QString, PlotPlace> plotPlaces(); // by barcode
     int importKasp(const QString &file, QStringList *warnings = nullptr);
     enum class PlotOrder { Field, PlotNumber, Entry };
-    Table labelData(qint64 trialId, PlotOrder order = PlotOrder::Field); // everything a label can show
+    // Everything a label can show, for a trial, or for the subset if the id is 0.
+    Table labelData(qint64 trialId, PlotOrder order = PlotOrder::Field);
 
     // Lists for the tables. The first value of each row is the record id.
     // The long ones pass on every matching row, one at a time.
@@ -207,11 +210,42 @@ public:
     void setObservation(qint64 plotId, qint64 traitId, const QString &text);
     void setOutlier(qint64 plotId, qint64 traitId, bool outlier);
 
+    // Finding plots or lines. The result stays until the next search.
+    QList<SearchField> searchFields(bool withDataOnly = false); // leaves out traits and markers without data
+    QStringList searchSuggestions(const SearchField &field); // values in use
+    struct SearchResult {
+        bool lines = false;
+        qint64 plotCount = 0, lineCount = 0, trialCount = 0;
+        QList<Trait> traits;                       // those with values
+        QList<std::pair<qint64, QString>> markers; // those in the conditions
+        QStringList description;
+        QStringList unknown;  // entries of a list that are not in the database
+        bool byValue = false; // plots were chosen by their own trait values
+    };
+    SearchResult search(const Search &search);
+    // Rows with these columns, then one for each marker and trait. Outliers are left out.
+    // Plots: trial, year, location, barcode, plot number, entry, designation, pedigree, stage, check, rep, block,
+    // range, pass. Lines: designation, pedigree, generation, stage, status, plots, trials, and means of traits.
+    static constexpr int plotColumns = 14, lineColumns = 7;
+    void foundRows(const SearchResult &found, const RowSink &sink);
+    QList<qint64> foundLines(const SearchResult &found, const QList<qint64> *ids = nullptr);
+
+    // Plots that analysis, charts and labels can be limited to: all found, or those of the rows with these ids.
+    struct Subset {
+        qint64 plots = 0;
+        QString description;
+        bool byValue = false;
+    };
+    void setSubset(const SearchResult &found, const QList<qint64> *ids = nullptr);
+    const Subset &subset() const { return m_subset; }
+    QSet<qint64> subsetTrials();
+
     // Of all traits, or only of those given.
-    Analysis analyse(const QList<qint64> &trialIds, const QList<qint64> &traitIds = {});
-    QList<Trait> measuredTraits(const QList<qint64> &trialIds); // numeric, with values in these trials
+    Analysis analyse(const QList<qint64> &trialIds, const QList<qint64> &traitIds = {}, bool subsetOnly = false);
+    QList<Trait> measuredTraits(const QList<qint64> &trialIds, bool subsetOnly = false); // numeric, with values in these trials
     // Plots with their numeric values of these traits. Values marked as outliers are left out and counted.
-    QList<ChartRecord> chartRecords(const QList<qint64> &trialIds, const QList<qint64> &traitIds, int *outliers = nullptr);
+    QList<ChartRecord> chartRecords(const QList<qint64> &trialIds, const QList<qint64> &traitIds, int *outliers = nullptr,
+                                    bool subsetOnly = false);
 
     qint64 addSeedLot(const QVariantMap &values, double weight);
     void adjustSeed(qint64 seedLotId, double change, const QString &reason);
@@ -270,4 +304,5 @@ private:
     bool m_waiting = false; // a command typed by the user is running, or waits for an answer
     QString m_backedUp;     // path of the database backed up before a change by hand
     SqlLog m_log;
+    Subset m_subset;
 };

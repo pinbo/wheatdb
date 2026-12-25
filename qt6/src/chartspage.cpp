@@ -1,5 +1,6 @@
 #include "chartspage.h"
 
+#include "trialchooser.h"
 #include "widgets.h"
 
 #include <QApplication>
@@ -10,7 +11,6 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QListWidget>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSet>
@@ -56,9 +56,8 @@ QString recordText(const ChartRecord &r)
 
 ChartsPage::ChartsPage(Database &db) : Page(db)
 {
-    m_trials = new QListWidget;
-    m_trials->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    connect(m_trials, &QListWidget::itemSelectionChanged, this, &ChartsPage::loadTrials);
+    m_trials = new TrialChooser(db, u"Trials (Cmd/Ctrl-click for several):"_s);
+    connect(m_trials, &TrialChooser::changed, this, &ChartsPage::loadTrials);
 
     const auto combo = [this](const QList<std::pair<QString, int>> &items) {
         auto *box = new QComboBox;
@@ -115,14 +114,7 @@ ChartsPage::ChartsPage(Database &db) : Page(db)
     auto *left = new QWidget;
     auto *leftLayout = new QVBoxLayout(left);
     leftLayout->setContentsMargins(0, 0, 0, 0);
-    auto *hint = new QLabel(u"Trials (Cmd/Ctrl-click for several):"_s);
-    hint->setWordWrap(true);
-    leftLayout->addWidget(hint);
     leftLayout->addWidget(m_trials, 1);
-    auto *all = new QHBoxLayout;
-    addButton(all, u"Select All"_s, [this] { m_trials->selectAll(); });
-    all->addStretch();
-    leftLayout->addLayout(all);
     leftLayout->addWidget(options);
 
     m_view = new ChartView;
@@ -234,30 +226,13 @@ void ChartsPage::updateOptions()
 
 void ChartsPage::refresh()
 {
-    QList<qint64> selected;
-    for (const QListWidgetItem *item : m_trials->selectedItems())
-        selected << item->data(Qt::UserRole).toLongLong();
-    attempt(this, u"Database Error"_s, [&] {
-        const QSignalBlocker blocker(m_trials);
-        m_trials->clear();
-        for (const QVariantList &t : m_db.trials()) {
-            auto *item = new QListWidgetItem(t[1].toString(), m_trials);
-            item->setData(Qt::UserRole, t[0]);
-            item->setToolTip(u"%1, %2"_s.arg(t[3].toString(), t[2].toString()));
-            item->setSelected(selected.contains(t[0].toLongLong()));
-        }
-        if (m_trials->selectedItems().isEmpty() && m_trials->count() > 0)
-            m_trials->item(0)->setSelected(true);
-    });
+    m_trials->refresh();
     loadTrials();
 }
 
-QList<qint64> ChartsPage::selectedTrials() const
+void ChartsPage::useSubset()
 {
-    QList<qint64> ids;
-    for (const QListWidgetItem *item : m_trials->selectedItems())
-        ids << item->data(Qt::UserRole).toLongLong();
-    return ids;
+    m_trials->useSubset();
 }
 
 void ChartsPage::loadValues(const QList<qint64> &traitIds, bool means)
@@ -268,10 +243,10 @@ void ChartsPage::loadValues(const QList<qint64> &traitIds, bool means)
     loaded.clear();
     if (!means) {
         m_plots.clear(); // before the new ones are read
-        m_plots = m_db.chartRecords(selectedTrials(), traitIds, &m_outliers);
+        m_plots = m_db.chartRecords(m_trials->trials(), traitIds, &m_outliers, m_trials->subsetOnly());
     } else {
         m_means.clear();
-        m_analysis = m_db.analyse(selectedTrials(), traitIds);
+        m_analysis = m_db.analyse(m_trials->trials(), traitIds, m_trials->subsetOnly());
         for (const AnalysisEntry &e : std::as_const(m_analysis.entries)) {
             ChartRecord r;
             r.germplasmId = e.germplasmId;
@@ -298,7 +273,7 @@ void ChartsPage::loadTrials()
     m_traits.clear();
     m_analysis = {};
     m_outliers = 0;
-    attempt(this, u"Database Error"_s, [this] { m_traits = m_db.measuredTraits(selectedTrials()); });
+    attempt(this, u"Database Error"_s, [this] { m_traits = m_db.measuredTraits(m_trials->trials(), m_trials->subsetOnly()); });
     const QSignalBlocker traitBlocker(m_trait), xBlocker(m_xTrait);
     for (QComboBox *box : {m_trait, m_xTrait}) {
         const QVariant current = box->currentData();
@@ -325,9 +300,9 @@ Chart ChartsPage::makeChart(QStringList *notes)
         chart.subtitle = why;
         return chart;
     };
-    if (m_trials->count() == 0)
+    if (m_trials->isEmpty())
         return empty(u"There are no trials yet. Create or import one in Trials & Plots."_s);
-    if (m_trials->selectedItems().isEmpty())
+    if (m_trials->trials().isEmpty())
         return empty(u"Select one or more trials on the left."_s);
     if (m_traits.isEmpty())
         return empty(u"The selected trials have no numeric trait values yet. Import phenotypes in Trials & Plots."_s);
@@ -346,8 +321,10 @@ Chart ChartsPage::makeChart(QStringList *notes)
     const QList<ChartRecord> records = means ? m_means : m_plots;
     const int outliers = means ? m_analysis.outliers : m_outliers;
     const auto by = GroupBy(m_group->currentData().toInt());
-    const QList<QListWidgetItem *> selected = m_trials->selectedItems();
-    const QString where = selected.size() == 1 ? selected[0]->text() : u"%1 trials"_s.arg(selected.size());
+    const qsizetype trialCount = m_trials->trials().size();
+    const QString where = (trialCount == 1 ? m_trials->firstName() : u"%1 trials"_s.arg(trialCount))
+        + (m_trials->subsetOnly() ? u" (subset)"_s : QString());
+    *notes << m_trials->subsetNotes();
     const QString unit = means ? u"line means"_s : u"plots"_s;
     chart.type = type();
     if (outliers > 0)
@@ -424,7 +401,7 @@ Chart ChartsPage::makeChart(QStringList *notes)
         if (!chart.showPoints
             && std::any_of(chart.groups.cbegin(), chart.groups.cend(), [](const auto &g) { return g.marks.size() < 5; }))
             *notes << u"Some boxes stand for fewer than 5 plots, too few to show a distribution. Turn on Show every value."_s;
-        if (by == GroupBy::Line && selected.size() > 1)
+        if (by == GroupBy::Line && trialCount > 1)
             *notes << u"Plots of different trials are compared as measured. Ranked line means adjusts for trials."_s;
     } else if (chart.type == Chart::Histogram) {
         collect(false);
@@ -470,7 +447,7 @@ Chart ChartsPage::makeChart(QStringList *notes)
             chart.groups = kept << other;
             *notes << u"The three largest groups are colored. Point at a dot to see its plot."_s;
         }
-        if (!means && selected.size() > 1)
+        if (!means && trialCount > 1)
             *notes << u"Differences between trials can create or hide a correlation. Compare with one trial, or with line means."_s;
         if (!means)
             *notes << u"Plots of the same line are not independent, so P is only a guide."_s;
@@ -509,7 +486,7 @@ Chart ChartsPage::makeChart(QStringList *notes)
         }
         chart.title = y.name + u": ranked line means"_s;
         chart.subtitle = u"%1, %2 of %3 lines shown, means adjusted for blocks%4"_s.arg(where).arg(shown.marks.size())
-                             .arg(marks.size()).arg(selected.size() > 1 ? u" and trials"_s : QString());
+                             .arg(marks.size()).arg(trialCount > 1 ? u" and trials"_s : QString());
         for (qsizetype t = 0; t < m_analysis.traits.size(); ++t) {
             if (m_analysis.traits[t].id == y.id && !std::isnan(m_analysis.fits[t].lsd))
                 chart.subtitle += u".  LSD 0.05 = "_s + number(m_analysis.fits[t].lsd);
@@ -542,7 +519,7 @@ Chart ChartsPage::makeChart(QStringList *notes)
             }
             chart.matrix << row;
         }
-        if (!means && selected.size() > 1)
+        if (!means && trialCount > 1)
             *notes << u"Differences between trials can create or hide a correlation. Compare with one trial, or with line means."_s;
     }
     if (chart.type != Chart::Matrix && chart.groups.isEmpty())

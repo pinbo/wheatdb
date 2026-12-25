@@ -258,6 +258,7 @@ void Database::open(const QString &path, Mode mode)
         m_connection = oldConnection;
         throw;
     }
+    m_subset = {}; // it was kept in the old connection
     if (!oldConnection.isEmpty()) {
         oldDb.close();
         oldDb = QSqlDatabase();
@@ -986,11 +987,12 @@ Table Database::labelData(qint64 trialId, PlotOrder order)
         JOIN trials t ON p.trial_id = t.trial_id
         JOIN germplasm g ON p.germplasm_id = g.germplasm_id
         LEFT JOIN locations l ON t.location_id = l.location_id
-        WHERE t.trial_id = ?
-        ORDER BY %1, p.plot_id
-    )"_s.arg(sorting), {trialId});
+        WHERE %1
+        ORDER BY %2, p.plot_id
+    )"_s.arg(trialId ? u"t.trial_id = %1"_s.arg(trialId) : u"p.plot_id IN (SELECT plot_id FROM temp.subset_plots)"_s,
+             (trialId ? QString() : u"t.harvest_year DESC, t.trial_code, "_s) + sorting));
     if (rows.isEmpty())
-        throw Error(u"This trial has no plots."_s);
+        throw Error(trialId ? u"This trial has no plots."_s : u"There are no plots in the subset."_s);
 
     Table table;
     table.columns = names;

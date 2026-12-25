@@ -4,10 +4,10 @@
 #include "pages.h"
 
 class QFormLayout;
-class QListWidget;
 class QScrollArea;
 class QSpinBox;
 class QStackedWidget;
+class TrialChooser;
 
 // Box plots, histograms, scatter plots, ranked means and correlations of the selected trials.
 class ChartsPage : public Page {
@@ -15,11 +15,11 @@ class ChartsPage : public Page {
 public:
     explicit ChartsPage(Database &db);
     void refresh() override;
+    void useSubset();
 
 private:
     void loadTrials(); // after a change of the selected trials
     void loadValues(const QList<qint64> &traitIds, bool means); // reads them if they are not there yet
-    QList<qint64> selectedTrials() const;
     void updateOptions();
     void draw();
     Chart makeChart(QStringList *notes);
@@ -30,7 +30,7 @@ private:
     bool useMeans() const;
     Trait trait(const QComboBox *box) const;
 
-    QListWidget *m_trials;
+    TrialChooser *m_trials;
     QFormLayout *m_form;
     QComboBox *m_type;
     QComboBox *m_trait;

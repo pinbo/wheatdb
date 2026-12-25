@@ -21,6 +21,7 @@ class QTimer;
 class LabelDialog : public QDialog {
     Q_OBJECT
 public:
+    // With a trial id of 0, labels are made for the plots of the subset.
     LabelDialog(Database &db, qint64 trialId, const QString &trialCode, QWidget *parent);
 
 private:

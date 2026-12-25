@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(WheatDB VERSION 2.6.0 LANGUAGES CXX)
+project(WheatDB VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,6 +23,7 @@ qt_add_library(wheatcore STATIC
     src/labels.cpp src/labels.h
     src/manualsql.cpp
     src/pedigree.cpp src/pedigree.h
+    src/search.cpp src/search.h
     src/settings.cpp src/settings.h
     src/sql.cpp src/sql.h
     src/statistics.cpp src/statistics.h
@@ -58,7 +59,9 @@ qt_add_executable(WheatDB
     src/mainwindow.cpp src/mainwindow.h
     src/pages.cpp src/pages.h
     src/pedigreepage.cpp src/pedigreepage.h
+    src/searchpage.cpp src/searchpage.h
     src/sqlpage.cpp src/sqlpage.h
+    src/trialchooser.cpp src/trialchooser.h
     src/trialpages.cpp src/trialpages.h
     src/widgets.cpp src/widgets.h
     icon/wheatdb.icns
