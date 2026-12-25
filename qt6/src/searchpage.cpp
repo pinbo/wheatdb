@@ -1,6 +1,7 @@
 #include "searchpage.h"
 
 #include "labeldialog.h"
+#include "lineprofile.h"
 #include "settings.h"
 #include "widgets.h"
 
@@ -79,6 +80,13 @@ SearchPage::SearchPage(Database &db) : Page(db)
     buttons->addWidget(m_summary, 1);
 
     m_table = new DataTable(u"search"_s);
+    m_table->setToolTip(u"Double-click a row to see the profile of its line"_s);
+    connect(m_table, &QTableWidget::cellDoubleClicked, this, [this](int row) {
+        qint64 line = m_table->rowId(row);
+        if (!m_found.lines && !attempt(this, u"Database Error"_s, [&] { line = m_db.lineOfPlot(line); }))
+            return;
+        showLineProfile(m_db, line, this);
+    });
     auto *results = new QHBoxLayout;
     results->addWidget(countLabel(m_table));
     results->addStretch();

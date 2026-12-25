@@ -369,6 +369,29 @@ Database::LineTrials Database::lineTrials(const QList<qint64> &ids)
     return result;
 }
 
+Rows Database::lineCrosses(qint64 id)
+{
+    return select(uR"(
+        SELECT c.cross_id, c.cross_code, f.designation, m.designation, c.cross_type, c.pollination_date, r.designation
+        FROM crosses c JOIN germplasm f ON f.germplasm_id = c.female_germplasm_id
+        JOIN germplasm m ON m.germplasm_id = c.male_germplasm_id
+        LEFT JOIN germplasm r ON r.germplasm_id = c.resulting_germplasm_id
+        WHERE c.female_germplasm_id = ?1 OR c.male_germplasm_id = ?1 OR c.resulting_germplasm_id = ?1
+        ORDER BY c.cross_code DESC
+    )"_s.replace("?1"_L1, QString::number(id)), {});
+}
+
+Rows Database::lineHistory(qint64 id)
+{
+    return select(u"SELECT change_id, changed_at, action, details FROM change_log WHERE item = "
+                   "'Line ' || (SELECT designation FROM germplasm WHERE germplasm_id = ?) ORDER BY change_id DESC"_s, {id});
+}
+
+qint64 Database::lineOfPlot(qint64 plotId)
+{
+    return scalar(u"SELECT germplasm_id FROM plots WHERE plot_id = ?"_s, {plotId}).toLongLong();
+}
+
 Rows Database::genotypes(qint64 id)
 {
     return select(u"SELECT gc.call_id, m.gene_or_qtl, m.marker_name, m.chromosome, gc.allele_call, "

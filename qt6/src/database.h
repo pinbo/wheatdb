@@ -86,6 +86,8 @@ struct Analysis {
     QList<Fit> fits; // one per trait
     QList<AnalysisEntry> entries;
     QList<double> efficiency; // of the field correction in %, one per trait, NaN without
+    QList<QList<PlotValue>> trialMeans;   // per trait, the mean of an entry in a trial (the block), before they are combined
+    QSet<std::pair<int, int>> trialChecks; // entry and trial where it was a check. Trials are numbered as asked for
     QStringList notes;
     int outliers = 0; // values left out
 };
@@ -117,6 +119,22 @@ struct TraitAnalysis {
     QList<Plot> plots;                   // of one trial
     QStringList notes;
 };
+
+// Something in the data that may be a mistake.
+struct DataIssue {
+    enum Kind { OutOfRange, Unusual, MissingValues, SamePosition, Replication, SimilarNames };
+    Kind kind;
+    QString trial, plot, line, trait, value, problem;
+    qint64 trialId = 0, plotId = 0, traitId = 0; // of a value that can be changed
+    qint64 lineId = 0, otherLineId = 0;          // two lines that may be the same
+    QString item, details;                       // to recognize it, once accepted
+
+    static QString kindName(Kind kind);
+};
+
+// Two names that only differ in case, spaces, punctuation or O and 0 give the same text. Hyphens between
+// numbers count, because A1-1 and A-11 are different selections.
+QString plainName(const QString &designation);
 
 // Sum of weight x standardised mean, NaN where a weighted trait is missing.
 QList<double> selectionIndex(const Analysis &analysis);
@@ -221,6 +239,10 @@ public:
         qint64 lines = 0, trials = 0, plots = 0;
     };
     LineTrials lineTrials(const QList<qint64> &germplasmIds);
+    Rows lineCrosses(qint64 germplasmId); // code, female, male, type, date, result
+    Rows lineHistory(qint64 germplasmId); // time, action, details
+    qint64 lineOfPlot(qint64 plotId);
+    int setCheck(qint64 trialId, qint64 germplasmId, bool check); // all plots of the line in the trial, returns how many
     Rows genotypes(qint64 germplasmId);
     Rows seedOf(qint64 germplasmId);
     Rows seedTransactions(qint64 seedLotId);
@@ -250,6 +272,14 @@ public:
     TrialGrid trialGrid(qint64 trialId);
     void setObservation(qint64 plotId, qint64 traitId, const QString &text);
     void setOutlier(qint64 plotId, qint64 traitId, bool outlier);
+
+    // Likely mistakes in these trials, and lines of the whole database with nearly the same name. Without those
+    // that were accepted.
+    QList<DataIssue> dataIssues(const QList<qint64> &trialIds, bool names = true);
+    QString issueHint(const QStringList &trialCodes); // to show after an import, empty without issues
+    void acceptIssues(const QList<DataIssue> &issues); // they are right, and not listed again unless they change
+    // Moves everything of one line to another, and removes it. Its name becomes a synonym. Returns what was done.
+    QString mergeLines(qint64 keepId, qint64 removeId);
 
     // Finding plots or lines. The result stays until the next search.
     QList<SearchField> searchFields(bool withDataOnly = false); // leaves out traits and markers without data

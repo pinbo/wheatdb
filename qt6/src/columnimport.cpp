@@ -471,6 +471,7 @@ bool ColumnImportDialog::importPhenotypes()
                        .arg(result.values).arg(result.plots).arg(result.trials.size());
     if (result.skipped > 0)
         text += u" Skipped %1 rows whose plots are not in the database."_s.arg(result.skipped);
+    attempt(this, u"Data Checks"_s, [&] { text += m_db.issueHint(result.trials); });
     showResult(this, u"Import Complete"_s, text, warnings);
     return true;
 }

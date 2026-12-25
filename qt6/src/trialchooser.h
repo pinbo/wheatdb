@@ -14,6 +14,7 @@ public:
     TrialChooser(Database &db, const QString &hint);
     void refresh();   // reads the trials again, without emitting changed()
     void useSubset(); // selects all trials with plots in the subset
+    void selectAll(int most); // the first ones, if there are more
     QList<qint64> trials() const; // selected
     QString firstName() const;
     bool isEmpty() const; // no trials to choose from

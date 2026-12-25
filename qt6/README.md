@@ -44,9 +44,11 @@ The app remembers the order and opens the first tab at the start.
    planted, colored by a trait. *Zoom In*, pinch or scroll with Cmd (Ctrl on Windows) to read names, and drag to move.
 5. **Collect data**: use *Add Trait Column* for the traits to score, *Export Field Book*, fill in
    the file, and read it back with *Import Data into This Trial*. Or type values into the table.
-   Red cells are outside the trait's valid range. Right-click a value to mark it as an outlier.
+   Red cells are outside the trait's valid range. Right-click a value to mark it as an outlier. *Field Book App* does this with a phone or tablet instead of a file.
+   Then look at **Data Checks**.
 6. **Analysis & Selection**: select one or more trials to get adjusted means, statistics and a
    selection index. Select the best lines, then *Advance* them or start the *New Trial*.
+   **Compare Lines** shows them against the checks over years and locations.
 7. **Charts**: box plots, histograms, scatter plots, ranked means and trait correlations. **R** runs your own analyses.
 8. **Seed Inventory**: record lots, and every gram taken out or put in.
 9. **Markers**: import KASP plates and view lines × markers, colored by favorable allele.
@@ -88,6 +90,50 @@ The buttons below the table use all rows that match, or tick *Use only the selec
 To pick the best lines, search for *Lines*. Plots that were chosen by their own yield give means that are too high, and the
 app warns about it. The subset is kept until the next one is made or another database is opened. In the **SQL** tab
 it is the table `subset_plots`.
+
+## Line profile
+
+Double-click a line in Germplasm, Search, Trials & Plots, Analysis & Selection or Compare Lines, or use
+*View > Line Profile* (Cmd/Ctrl+L) and type a name. One page shows the details, parents, results compared with the checks,
+every trial with ranks, markers, seed, crosses, progeny, and past decisions such as stage changes. Click a parent or
+progeny to go to its page. *Save as PDF* makes a copy to print.
+
+## Comparing lines with checks over years
+
+**Compare Lines** shows each line as the difference from the checks and as % of them, over the selected trials.
+
+- Only trials that a line shares with a check count, so good and bad years do not matter. *Trials*, *Years* and
+  *Locations* tell how much is behind a number.
+- The checks are the lines marked as checks in each trial. Right-click a line in Trials & Plots to mark it, or name the
+  lines with *Choose Checks*. Choose lines that are in all trials if you can; the app tells you if the checks differ.
+- *P* is from a paired t-test over trials, with 3 trials or more. It is green (better) or red (worse) below 0.05, for
+  traits with an index weight. With many lines, some will be below 0.05 by chance.
+- Select lines to see each trial below, or choose *All traits* to see all of them side by side.
+
+## Scoring with a phone or tablet
+
+[Field Book](https://github.com/PhenoApps/Field-Book) is a free Android app for scoring plots. In Trials & Plots:
+
+1. *Field Book App > Export This Trial* asks for the traits and saves two files. Copy `..._field.csv` to the folder
+   `field_import` and `..._traits.trt` to the folder `trait` of the app.
+2. In the app, import the field with `plot_barcode` as the unique identifier, then the traits. Scan the plot labels to go to
+   a plot. Heading and maturity are scored as a date, and become the day of the year here.
+3. Export in the app, in the Database or Table format, and use *Field Book App > Import Results*. Repeated measurements
+   are averaged, or the latest is used. In the Table format, the app itself gives only one of them.
+
+Keep the trait names in the app as they are. Traits that are not in the database are listed and not imported.
+
+## Data checks
+
+**Data Checks** lists what may be wrong in the selected trials. The app also tells you after an import of trait values.
+
+- *Outside the valid range* of the trait, and *unusual values*: far from what the other plots of the line suggest.
+- *Missing values*, for traits that were measured on at least half of the plots.
+- *Same place in the field*, and *uneven replication*: lines missing from a rep or twice in it.
+- *Similar names* in the whole database, such as `UC-105` and `uc 105`, or a line that is a synonym of another.
+
+*Correct Value*, *Mark as Outlier*, or *Not a Problem* to hide it until the value changes. *Merge Lines* moves plots,
+seed, crosses, progeny and marker calls to the right name and keeps the other as a synonym. It saves a backup first.
 
 ## Charts
 

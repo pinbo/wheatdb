@@ -1,6 +1,9 @@
 #include "mainwindow.h"
 
 #include "chartspage.h"
+#include "comparepage.h"
+#include "datacheckpage.h"
+#include "lineprofile.h"
 #include "pedigreepage.h"
 #include "rpage.h"
 #include "searchpage.h"
@@ -98,11 +101,18 @@ void MainWindow::createMenus()
         m_tabs->setCurrentWidget(m_trials);
         m_trials->importPhenotypes();
     });
+    import->addSeparator();
+    import->addAction(u"Results of the Field Book App..."_s, this, [this] {
+        m_tabs->setCurrentWidget(m_trials);
+        m_trials->importFieldBookApp();
+    });
     file->addSeparator();
     file->addAction(u"Save As..."_s, QKeySequence::SaveAs, this, &MainWindow::saveAs);
     file->addAction(u"Back Up Now"_s, this, &MainWindow::backup);
 
     QMenu *view = menuBar()->addMenu(u"View"_s);
+    view->addAction(u"Line Profile..."_s, QKeySequence(Qt::CTRL | Qt::Key_L), this, [this] { askForLineProfile(m_db, this); });
+    view->addSeparator();
     view->addAction(u"Color All Number Columns"_s, this, [this] {
         for (DataTable *table : currentTables())
             table->colorAllNumbers(true);
@@ -213,10 +223,13 @@ void MainWindow::buildPages()
         auto *search = new SearchPage(m_db);
         auto *charts = new ChartsPage(m_db);
         auto *r = new RPage(m_db);
+        auto *compare = new ComparePage(m_db);
+        auto *checks = new DataCheckPage(m_db);
         m_germplasm = germplasm;
         m_trials = trials;
         const QList<std::pair<Page *, QString>> pages{
-            {search, u"Search"_s}, {trials, u"Trials && Plots"_s}, {analysis, u"Analysis && Selection"_s},
+            {search, u"Search"_s}, {trials, u"Trials && Plots"_s}, {checks, u"Data Checks"_s},
+            {analysis, u"Analysis && Selection"_s}, {compare, u"Compare Lines"_s},
             {charts, u"Charts"_s}, {r, u"R"_s}, {germplasm, u"Germplasm"_s}, {pedigree, u"Pedigree"_s},
             {new CrossesPage(m_db), u"Crosses"_s}, {new ListPage(m_db, ListPage::Traits), u"Traits"_s},
             {new ListPage(m_db, ListPage::Locations), u"Locations"_s}, {new SeedPage(m_db), u"Seed Inventory"_s},
@@ -241,6 +254,10 @@ void MainWindow::buildPages()
             m_tabs->setCurrentWidget(trials);
             trials->newTrial(ids);
         };
+        connect(checks, &DataCheckPage::plotRequested, this, [this, trials](qint64 trial, qint64 plot) {
+            m_tabs->setCurrentWidget(trials);
+            trials->showPlot(trial, plot);
+        });
         connect(germplasm, &GermplasmPage::newTrialRequested, this, newTrial);
         connect(analysis, &AnalysisPage::newTrialRequested, this, newTrial);
         const auto showPedigrees = [this, pedigree](const QList<qint64> &ids) {
@@ -259,8 +276,8 @@ void MainWindow::buildPages()
             charts->useSubset();
         });
         // The other tab with a list of trials shows the new subset, too.
-        connect(search, &SearchPage::analysisRequested, this, [this, charts, r] { m_stale += {charts, r}; });
-        connect(search, &SearchPage::chartsRequested, this, [this, analysis, r] { m_stale += {analysis, r}; });
+        connect(search, &SearchPage::analysisRequested, this, [=, this] { m_stale += {charts, r, compare, checks}; });
+        connect(search, &SearchPage::chartsRequested, this, [=, this] { m_stale += {analysis, r, compare, checks}; });
     }
     const QString path = m_db.path();
     m_path->setText(path.toHtmlEscaped());

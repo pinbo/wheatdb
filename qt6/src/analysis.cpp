@@ -1,5 +1,6 @@
 // Line means, analysis of variance and field correction of trials.
 #include "database.h"
+#include "trialdata.h"
 
 #include <QSet>
 
@@ -60,21 +61,6 @@ void runAll(int tasks, const std::function<void(int)> &task, const std::function
 
 } // namespace
 
-struct Database::TrialData {
-    struct Plot {
-        int entry, rep, repGroup, range, pass; // repGroup: 0, 1, ... in this trial
-        QString barcode;
-        bool check;
-    };
-    QString code, design;
-    AnalysisModel::Terms terms;
-    int reps = 0, blocks = 0; // blocks: those in the model
-    bool splitReps = false;   // reps have several blocks, which the model leaves out
-    QList<Plot> plots;
-    QHash<qint64, QList<FieldPlot>> values; // by trait id
-    QHash<qint64, QList<int>> plotOf;       // for each value
-};
-
 AnalysisModel::Terms termsOfDesign(const QString &design)
 {
     const QString d = design.toLower();
@@ -129,7 +115,8 @@ QList<Database::TrialData> Database::trialData(const QList<qint64> &trialIds, co
             if (!blocks.contains(key))
                 blocks.insert(key, int(blocks.size()));
             plots.insert(p[0].toLongLong(), {int(data.plots.size()), blocks[key]});
-            data.plots << TrialData::Plot{index, rep, reps[rep], p[8].toInt(), p[9].toInt(), p[10].toString(), p[3].toBool()};
+            data.plots << TrialData::Plot{index, rep, reps[rep], p[8].toInt(), p[9].toInt(), p[10].toString(), p[3].toBool(),
+                                             p[0].toLongLong()};
         });
         data.reps = int(reps.size());
         data.blocks = int(blocks.size());
@@ -177,6 +164,13 @@ Analysis Database::analyse(const QList<qint64> &trialIds, const QList<qint64> &t
     Analysis result;
     const QList<TrialData> trials = trialData(trialIds, traitIds, subsetOnly, model.terms, result);
     const int entries = int(result.entries.size());
+
+    for (qsizetype t = 0; t < trials.size(); ++t) {
+        for (const TrialData::Plot &p : trials[t].plots) {
+            if (p.check)
+                result.trialChecks.insert({p.entry, int(t)});
+        }
+    }
 
     struct Task {
         qsizetype trial;
@@ -250,6 +244,7 @@ Analysis Database::analyse(const QList<qint64> &trialIds, const QList<qint64> &t
         }
         const qsizetype column = result.traits.size();
         result.traits << trait;
+        result.trialMeans << trialMeans;
         result.fits << fit;
         result.efficiency << (corrected ? 100 * efficiency / corrected : missing);
         for (int e = 0; e < entries; ++e) {

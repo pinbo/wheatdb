@@ -51,6 +51,8 @@ public:
     void newTrial(const QList<qint64> &germplasmIds);
     void importTrial(bool intoSelected);
     void importPhenotypes();
+    void importFieldBookApp();
+    void showPlot(qint64 trialId, qint64 plotId);
 
 private:
     qint64 trialId() const;
@@ -64,6 +66,7 @@ private:
     void deleteTrial();
     void printLabels();
     void exportFieldBook();
+    void exportFieldBookApp();
 
     QComboBox *m_trials;
     QLabel *m_info;

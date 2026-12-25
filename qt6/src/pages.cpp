@@ -2,6 +2,7 @@
 
 #include "columnimport.h"
 #include "dialogs.h"
+#include "lineprofile.h"
 #include "widgets.h"
 
 #include <QTimer>
@@ -10,19 +11,15 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDate>
-#include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMap>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSignalBlocker>
-#include <QTabWidget>
-#include <QTreeWidget>
 #include <QVBoxLayout>
 
 using namespace Qt::StringLiterals;
@@ -95,7 +92,7 @@ GermplasmPage::GermplasmPage(Database &db) : Page(db)
     connect(m_stage, &QComboBox::currentIndexChanged, this, &GermplasmPage::listLines);
     connect(m_status, &QComboBox::currentIndexChanged, this, &GermplasmPage::listLines);
 
-    connect(m_table, &QTableWidget::cellDoubleClicked, this, [this](int row) { showDetails(m_table->rowId(row)); });
+    connect(m_table, &QTableWidget::cellDoubleClicked, this, [this](int row) { showLineProfile(m_db, m_table->rowId(row), this); });
 
     auto *actions = new QHBoxLayout;
     addButton(actions, u"Add Line..."_s, [this] { edit(0); });
@@ -105,9 +102,9 @@ GermplasmPage::GermplasmPage(Database &db) : Page(db)
         if (const qint64 id = oneSelected(m_table))
             edit(id);
     });
-    addButton(actions, u"Details..."_s, [this] {
+    addButton(actions, u"Line Profile..."_s, [this] {
         if (const qint64 id = oneSelected(m_table))
-            showDetails(id);
+            showLineProfile(m_db, id, this);
     });
     addButton(actions, u"Set Stage / Status..."_s, [this] { setStage(); });
     addButton(actions, u"Derive Lines..."_s, [this] { derive(); });
@@ -323,86 +320,6 @@ void GermplasmPage::edit(qint64 id)
             m_db.save(u"germplasm"_s, id, values);
         }))
         emit changed();
-}
-
-void GermplasmPage::showDetails(qint64 id)
-{
-    QDialog dialog(this);
-    dialog.resize(820, 520);
-    auto *layout = new QVBoxLayout(&dialog);
-    auto *summary = new QLabel;
-    summary->setTextFormat(Qt::PlainText);
-    summary->setWordWrap(true);
-    summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    layout->addWidget(summary);
-    auto *tabs = new QTabWidget;
-    layout->addWidget(tabs);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    layout->addWidget(buttons);
-
-    if (!attempt(this, u"Database Error"_s, [&] {
-            const QVariantMap line = m_db.record(u"germplasm"_s, id);
-            dialog.setWindowTitle(line.value(u"designation"_s).toString());
-            QStringList parts;
-            for (const auto &[label, key] : {std::pair{u"Pedigree"_s, u"pedigree_string"_s},
-                                             std::pair{u"Type"_s, u"germplasm_type"_s},
-                                             std::pair{u"Generation"_s, u"filial_generation"_s},
-                                             std::pair{u"Stage"_s, u"stage"_s},
-                                             std::pair{u"Status"_s, u"status"_s},
-                                             std::pair{u"Market class"_s, u"market_class"_s},
-                                             std::pair{u"Accession/PI"_s, u"accession_number"_s},
-                                             std::pair{u"Species"_s, u"species"_s},
-                                             std::pair{u"Synonyms"_s, u"synonyms"_s},
-                                             std::pair{u"Population"_s, u"population"_s},
-                                             std::pair{u"Organization"_s, u"organization"_s},
-                                             std::pair{u"Variety"_s, u"variety_name"_s},
-                                             std::pair{u"Country"_s, u"country_of_origin"_s},
-                                             std::pair{u"Notes"_s, u"notes"_s}}) {
-                const QString value = line.value(key).toString();
-                if (!value.isEmpty())
-                    parts << label + u": "_s + value;
-            }
-            summary->setText(parts.join(u"   |   "_s));
-
-            auto *tree = new QTreeWidget;
-            tree->setHeaderLabels({u"Ancestor"_s, u"Generation"_s, u"Pedigree"_s});
-            const std::function<void(QTreeWidgetItem *, qint64, const QString &, int)> addAncestors =
-                [&](QTreeWidgetItem *above, qint64 lineId, const QString &role, int depth) {
-                    const QVariantMap r = m_db.record(u"germplasm"_s, lineId);
-                    const QStringList texts{role + r.value(u"designation"_s).toString(),
-                                            r.value(u"filial_generation"_s).toString(),
-                                            r.value(u"pedigree_string"_s).toString()};
-                    auto *item = above ? new QTreeWidgetItem(above, texts) : new QTreeWidgetItem(tree, texts);
-                    if (depth >= 8) // also ends a circular pedigree
-                        return;
-                    const qint64 female = r.value(u"female_parent_id"_s).toLongLong();
-                    const qint64 male = r.value(u"male_parent_id"_s).toLongLong();
-                    if (female)
-                        addAncestors(item, female, male ? u"♀ "_s : u"from "_s, depth + 1);
-                    if (male)
-                        addAncestors(item, male, u"♂ "_s, depth + 1);
-                };
-            addAncestors(nullptr, id, {}, 0);
-            tree->expandAll();
-            tree->resizeColumnToContents(0);
-            tabs->addTab(tree, u"Pedigree"_s);
-
-            const auto addTable = [&](const QString &title, const QStringList &headers, const Rows &rows) {
-                auto *table = new DataTable;
-                table->setRows(headers, rows);
-                tabs->addTab(table, u"%1 (%2)"_s.arg(title).arg(rows.size()));
-            };
-            addTable(u"Trial Results"_s, {u"Year"_s, u"Trial"_s, u"Location"_s, u"Trait"_s, u"Unit"_s, u"Line Mean"_s,
-                                          u"Plots"_s, u"Trial Mean"_s}, m_db.performance(id));
-            addTable(u"Progeny"_s, {u"Designation"_s, u"Type"_s, u"Gen"_s, u"Stage"_s, u"Status"_s, u"Pedigree"_s},
-                     m_db.progeny(id));
-            addTable(u"Markers"_s, {u"Gene / QTL"_s, u"Marker"_s, u"Chr"_s, u"Allele Call"_s, u"Favorable"_s, u"Date"_s},
-                     m_db.genotypes(id));
-            addTable(u"Seed"_s, {u"Lot"_s, u"Year"_s, u"Storage"_s, u"Weight (g)"_s, u"Germ (%)"_s}, m_db.seedOf(id));
-        }))
-        return;
-    dialog.exec();
 }
 
 void GermplasmPage::setStage()

@@ -77,6 +77,17 @@ void TrialChooser::useSubset()
     emit changed();
 }
 
+void TrialChooser::selectAll(int most)
+{
+    {
+        const QSignalBlocker blocker(m_list);
+        for (int i = 0; i < m_list->count(); ++i)
+            m_list->item(i)->setSelected(i < most);
+    }
+    m_list->viewport()->update();
+    emit changed();
+}
+
 QList<qint64> TrialChooser::trials() const
 {
     QList<qint64> ids;

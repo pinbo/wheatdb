@@ -50,7 +50,6 @@ signals:
 
 private:
     void edit(qint64 id);
-    void showDetails(qint64 id);
     void setStage();
     void derive();
     void listLines();

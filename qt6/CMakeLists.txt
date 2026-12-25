@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(WheatDB VERSION 0.1.5 LANGUAGES CXX)
+project(WheatDB VERSION 0.1.6 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,13 +16,17 @@ qt_standard_project_setup()
 # Everything except the GUI, shared by the application and the tests.
 qt_add_library(wheatcore STATIC
     src/database.cpp src/database.h
-    src/analysis.cpp
+    src/analysis.cpp src/trialdata.h
     src/breeding.cpp
     src/chartdata.cpp src/chartdata.h
+    src/comparison.cpp src/comparison.h
+    src/dataissues.cpp
     src/design.cpp src/design.h
+    src/fieldbookapp.cpp src/fieldbookapp.h
     src/fieldmodel.cpp src/fieldmodel.h
     src/filter.cpp src/filter.h
     src/labels.cpp src/labels.h
+    src/linereport.cpp src/linereport.h
     src/manualsql.cpp
     src/pedigree.cpp src/pedigree.h
     src/rrunner.cpp src/rrunner.h
@@ -59,13 +63,17 @@ qt_add_executable(WheatDB
     src/chartspage.cpp src/chartspage.h
     src/chartview.cpp src/chartview.h
     src/columnimport.cpp src/columnimport.h
+    src/comparepage.cpp src/comparepage.h
+    src/datacheckpage.cpp src/datacheckpage.h
     src/dialogs.cpp src/dialogs.h
     src/importdialog.cpp src/importdialog.h
     src/labeldialog.cpp src/labeldialog.h
     src/mainwindow.cpp src/mainwindow.h
     src/pages.cpp src/pages.h
     src/pedigreepage.cpp src/pedigreepage.h
+    src/fieldbookdialog.cpp src/fieldbookdialog.h
     src/fieldmap.cpp src/fieldmap.h
+    src/lineprofile.cpp src/lineprofile.h
     src/rpage.cpp src/rpage.h
     src/searchpage.cpp src/searchpage.h
     src/sqlpage.cpp src/sqlpage.h

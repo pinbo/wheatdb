@@ -3,8 +3,10 @@
 #include "columnimport.h"
 #include "dialogs.h"
 #include "importdialog.h"
+#include "fieldbookdialog.h"
 #include "fieldmap.h"
 #include "labeldialog.h"
+#include "lineprofile.h"
 #include "settings.h"
 #include "trialchooser.h"
 #include "widgets.h"
@@ -311,6 +313,13 @@ TrialsPage::TrialsPage(Database &db) : Page(db)
     m_table->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_table, &QTableWidget::itemChanged, this, &TrialsPage::saveCell);
     connect(m_table, &QWidget::customContextMenuRequested, this, &TrialsPage::showCellMenu);
+    connect(m_table, &QTableWidget::cellDoubleClicked, this, [this](int row, int column) {
+        if (column != 2)
+            return;
+        qint64 line = 0;
+        attempt(this, u"Database Error"_s, [&] { line = m_db.lineOfPlot(m_table->rowId(row)); });
+        showLineProfile(m_db, line, this);
+    });
     m_map = new FieldMap;
     m_mapTools = new QWidget;
     auto *tools = new QHBoxLayout(m_mapTools);
@@ -341,10 +350,17 @@ TrialsPage::TrialsPage(Database &db) : Page(db)
 
     auto *actions = new QHBoxLayout;
     addButton(actions, u"Add Trait Column..."_s, [this] { addTraitColumn(); });
-    actions->addWidget(new QLabel(u"Double-click a trait value to edit it. Right-click to mark an outlier."_s));
+    actions->addWidget(new QLabel(u"Double-click a trait value to edit it, or a line to see its profile. Right-click to mark an outlier or a check."_s));
     actions->addStretch();
     addButton(actions, u"Labels..."_s, [this] { printLabels(); });
     addButton(actions, u"Export Field Book..."_s, [this] { exportFieldBook(); });
+    auto *app = new QPushButton(u"Field Book App"_s);
+    app->setToolTip(u"Score traits on an Android phone or tablet, with the app Field Book of PhenoApps"_s);
+    auto *appMenu = new QMenu(app);
+    appMenu->addAction(u"Export This Trial..."_s, this, &TrialsPage::exportFieldBookApp);
+    appMenu->addAction(u"Import Results..."_s, this, &TrialsPage::importFieldBookApp);
+    app->setMenu(appMenu);
+    actions->addWidget(app);
     addButton(actions, u"Import Data into This Trial..."_s, [this] { importTrial(true); })
         ->setToolTip(u"Read a filled-in field book into the selected trial."_s);
 
@@ -538,6 +554,25 @@ void TrialsPage::showCellMenu(const QPoint &position)
 {
     const QTableWidgetItem *item = m_table->itemAt(position);
     const qint64 traitId = item ? item->data(TraitRole).toLongLong() : 0;
+    if (item && item->column() == 2) {
+        const qint64 plot = m_table->rowId(item->row());
+        const bool check = std::any_of(m_grid.plots.cbegin(), m_grid.plots.cend(),
+                                       [&](const QVariantList &p) { return p[0].toLongLong() == plot && p[5].toBool(); });
+        QMenu menu;
+        const QAction *profile = menu.addAction(u"Line Profile..."_s);
+        const QAction *mark = menu.addAction(check ? u"Not a check in this trial"_s : u"Mark as a check in this trial"_s);
+        const QAction *chosen = menu.exec(m_table->viewport()->mapToGlobal(position));
+        qint64 line = 0;
+        if (!chosen || !attempt(this, u"Database Error"_s, [&] { line = m_db.lineOfPlot(plot); }))
+            return;
+        if (chosen == profile) {
+            showLineProfile(m_db, line, this);
+        } else if (chosen == mark && attempt(this, u"Save Error"_s, [&] { m_db.setCheck(trialId(), line, !check); })) {
+            loadGrid();
+            emit changed();
+        }
+        return;
+    }
     if (traitId == 0 || item->text().isEmpty())
         return;
     const qint64 plotId = item->data(Qt::UserRole).toLongLong();
@@ -616,7 +651,8 @@ void TrialsPage::importTrial(bool intoSelected)
         emit changed();
         showResult(this, u"Import Complete"_s, u"Imported %1 plots into %2."_s
                        .arg(result.plots).arg(result.trials.size() > 5 ? u"%1 trials"_s.arg(result.trials.size())
-                                                                       : result.trials.join(u", "_s)), warnings);
+                                                                       : result.trials.join(u", "_s))
+                       + m_db.issueHint(result.trials), warnings);
         return;
     }
 }
@@ -627,6 +663,64 @@ void TrialsPage::importPhenotypes()
         return;
     refresh();
     emit changed();
+}
+
+void TrialsPage::importFieldBookApp()
+{
+    const QString path = QFileDialog::getOpenFileName(this, u"Import from the Field Book App"_s, {}, spreadsheetFilter());
+    if (path.isEmpty())
+        return;
+    attempt(this, u"Import Error"_s, [&] {
+        FieldBookImportDialog dialog(m_db, path, this);
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+        const Database::PhenotypeResult &result = dialog.result();
+        refresh();
+        if (const int row = m_trials->findData(result.trials.value(0), Qt::UserRole + 1); row >= 0)
+            m_trials->setCurrentIndex(row);
+        emit changed();
+        showResult(this, u"Import Complete"_s, u"Imported %1 values for %2 plots in %3."_s
+                       .arg(result.values).arg(result.plots).arg(result.trials.join(u", "_s)) + m_db.issueHint(result.trials), dialog.warnings());
+    });
+}
+
+void TrialsPage::exportFieldBookApp()
+{
+    if (!trialId())
+        return;
+    QList<Trait> all;
+    if (!attempt(this, u"Database Error"_s, [&] { all = m_db.traits(); }))
+        return;
+    FieldBookExportDialog dialog(all, m_columns, this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const QString folder = QFileDialog::getExistingDirectory(this, u"Folder for the Field Book Files"_s);
+    if (folder.isEmpty())
+        return;
+    attempt(this, u"Export Error"_s, [&] {
+        const FieldBookFiles files = writeFieldBookFiles(m_grid, trialCode(), dialog.traits(), folder);
+        showResult(this, u"Files Saved"_s,
+                   u"%1\n%2\n\n1. Copy the first file to the folder field_import, and the second one to the folder trait, on the phone or "
+                    "tablet.\n2. In Field Book, import the field with plot_barcode as the unique identifier, and then the traits.\n"
+                    "3. Scan plot labels or go from plot to plot, and score.\n4. Export in the app, copy the file back, and use Field Book App > "
+                    "Import Results here."_s.arg(files.field, files.traits));
+    });
+}
+
+void TrialsPage::showPlot(qint64 trial, qint64 plot)
+{
+    const int row = m_trials->findData(trial);
+    if (row < 0)
+        return;
+    m_trials->setCurrentIndex(row);
+    m_showMap->setChecked(false);
+    m_table->clearFilters();
+    for (int r = 0; r < m_table->rowCount(); ++r) {
+        if (m_table->rowId(r) == plot) {
+            m_table->setCurrentCell(r, 0);
+            m_table->scrollToItem(m_table->item(r, 0), QAbstractItemView::PositionAtCenter);
+        }
+    }
 }
 
 void TrialsPage::editTrial()
@@ -733,6 +827,8 @@ AnalysisPage::AnalysisPage(Database &db) : Page(db)
     }
 
     m_entries = new DataTable(u"line_means"_s);
+    m_entries->setToolTip(u"Double-click a line to see its profile"_s);
+    connect(m_entries, &QTableWidget::cellDoubleClicked, this, [this](int row) { showLineProfile(m_db, m_entries->rowId(row), this); });
     m_traits = new DataTable(u"trait_statistics"_s);
     connect(m_traits, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
         const qint64 id = item->data(TraitRole).toLongLong();

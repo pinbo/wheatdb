@@ -15,6 +15,9 @@ Written in C++ with Qt 6.
   label just those
 - **Analysis**: ANOVA by trial design, correction for ranges, passes and field trend, adjusted means, LSD, CV,
   heritability and a selection index, over one or several trials
+- **Compare with checks** over years and locations, and a one-page profile of each line to print
+- **Phone and tablet scoring** with the Android app Field Book
+- **Data checks**: unusual, impossible and missing values, and lines entered under two names
 - **R**: run ready-made or your own R scripts on the selected trials (BLUPs, stability, GGE biplot and more), or go on in
   RStudio
 - **Charts**: box plots, histograms, scatter plots, ranked means and trait correlations
