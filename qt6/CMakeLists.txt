@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(WheatDB VERSION 0.1.0 LANGUAGES CXX)
+project(WheatDB VERSION 0.1.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -59,6 +59,7 @@ qt_add_executable(WheatDB
     src/mainwindow.cpp src/mainwindow.h
     src/pages.cpp src/pages.h
     src/pedigreepage.cpp src/pedigreepage.h
+    src/fieldmap.cpp src/fieldmap.h
     src/searchpage.cpp src/searchpage.h
     src/sqlpage.cpp src/sqlpage.h
     src/trialchooser.cpp src/trialchooser.h
@@ -97,7 +98,7 @@ if(BUILD_TESTING)
         TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
     target_link_libraries(test_core PRIVATE wheatcore Qt6::Test)
     add_test(NAME core COMMAND test_core)
-    qt_add_executable(test_table tests/test_table.cpp src/widgets.cpp src/widgets.h)
+    qt_add_executable(test_table tests/test_table.cpp src/widgets.cpp src/widgets.h src/fieldmap.cpp src/fieldmap.h)
     set_target_properties(test_table PROPERTIES MACOSX_BUNDLE OFF)
     target_link_libraries(test_table PRIVATE wheatcore Qt6::Widgets Qt6::Test)
     add_test(NAME table COMMAND test_table -platform offscreen)

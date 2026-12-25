@@ -1,8 +1,10 @@
 // The table for long lists: with only some rows on the screen, filters, sorting and export must give the
 // same result as with all of them.
+#include "fieldmap.h"
 #include "widgets.h"
 
 #include <QLineEdit>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -89,6 +91,54 @@ private slots:
             std::sort(b.begin(), b.end());
             QCOMPARE(a, b);
         }
+    }
+
+    void fieldMap()
+    {
+        const auto field = [](int ranges, int passes) { // starts at range 2 and pass 170
+            QList<FieldMap::Plot> plots;
+            for (int r = 0; r < ranges; ++r) {
+                for (int p = 0; p < passes; ++p)
+                    plots << FieldMap::Plot{r + 2, p + 170, u"Line"_s, u"1"_s, u"1"_s, {}, {}};
+            }
+            return plots;
+        };
+        FieldMap map;
+        map.resize(900, 600);
+        map.show();
+        for (const auto &[ranges, passes] : {std::pair(3, 4), std::pair(43, 11), std::pair(12, 150), std::pair(200, 300)}) {
+            map.setPlots(field(ranges, passes));
+            const QRectF first = map.plotRect(ranges + 1, 170), last = map.plotRect(2, 169 + passes);
+            QVERIFY(map.isFit());
+            QVERIFY(first.left() >= 0 && first.top() > 0 && first.left() < 120); // no empty columns before it
+            QVERIFY(map.viewport()->rect().toRectF().contains(last));
+            QVERIFY(first.top() < last.top() || ranges == 1); // range 1 is at the bottom
+
+            // Zooming in keeps the plot under the pointer in place.
+            const QPointF pointer = map.plotRect(ranges / 2 + 2, 170 + passes / 2).center();
+            while (map.canZoomIn())
+                map.zoomBy(1.4, pointer);
+            const QRectF large = map.plotRect(ranges / 2 + 2, 170 + passes / 2);
+            QVERIFY(!map.isFit() && large.width() > 300 && large.height() > 130);
+            if (ranges > 10 && passes > 10)
+                QVERIFY(large.adjusted(-2, -2, 2, 2).contains(pointer));
+            // The last plot can be scrolled into view.
+            map.horizontalScrollBar()->setValue(map.horizontalScrollBar()->maximum());
+            map.verticalScrollBar()->setValue(map.verticalScrollBar()->maximum());
+            QVERIFY(map.viewport()->rect().toRectF().contains(map.plotRect(2, 169 + passes)));
+
+            map.setPlots(field(ranges, passes)); // another trait of the same trial
+            QVERIFY(!map.isFit());
+            for (int i = 0; i < 40 && !map.isFit(); ++i)
+                map.zoomBy(1 / 1.4);
+            QVERIFY(map.isFit());
+            QCOMPARE(map.plotRect(ranges + 1, 170), first);
+        }
+        map.resize(500, 400); // still the whole field
+        QTRY_VERIFY(map.viewport()->rect().toRectF().contains(map.plotRect(2, 469)));
+        map.setPlots({});
+        map.zoomBy(2);
+        QVERIFY(!map.canZoomIn() && !map.grab().isNull());
     }
 
     void changes()

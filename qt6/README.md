@@ -33,7 +33,8 @@ with *Save As* rather than in Finder while the app is open.
 3. **Germplasm**: select lines and click *Pedigree Tree* to see how they are related. Select the F1 (or any lines) and use *Derive Lines* to make selections. They keep
    the pedigree and move one generation on.
 4. **Trials & Plots**: *New Trial* randomizes an RCBD, augmented, alpha-lattice or unreplicated
-   trial and lays it out in ranges and passes. Print barcode labels here.
+   trial and lays it out in ranges and passes. Print barcode labels here. *Field map of* shows the whole trial as
+   planted, colored by a trait. *Zoom In*, pinch or scroll with Cmd (Ctrl on Windows) to read names, and drag to move.
 5. **Collect data**: use *Add Trait Column* for the traits to score, *Export Field Book*, fill in
    the file, and read it back with *Import Data into This Trial*. Or type values into the table.
    Red cells are outside the trait's valid range. Right-click a value to mark it as an outlier.

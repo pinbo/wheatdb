@@ -4,6 +4,7 @@
 
 #include <QDialog>
 
+class FieldMap;
 class QSpinBox;
 class QStackedWidget;
 class QTableWidget;
@@ -69,7 +70,9 @@ private:
     QComboBox *m_mapTrait;
     QStackedWidget *m_views;
     DataTable *m_table;
-    QTableWidget *m_map;
+    FieldMap *m_map;
+    QWidget *m_mapTools; // zoom and color scale
+    QLabel *m_mapScale;
     TrialGrid m_grid;
     QList<Trait> m_columns; // traits shown in the table
     QHash<qint64, QList<qint64>> m_extraTraits; // empty columns added by the user, per trial

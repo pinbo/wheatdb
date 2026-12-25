@@ -3,6 +3,7 @@
 #include "columnimport.h"
 #include "dialogs.h"
 #include "importdialog.h"
+#include "fieldmap.h"
 #include "labeldialog.h"
 #include "trialchooser.h"
 #include "widgets.h"
@@ -17,6 +18,7 @@
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
+#include <QLocale>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
@@ -302,14 +304,32 @@ TrialsPage::TrialsPage(Database &db) : Page(db)
     m_table->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_table, &QTableWidget::itemChanged, this, &TrialsPage::saveCell);
     connect(m_table, &QWidget::customContextMenuRequested, this, &TrialsPage::showCellMenu);
-    m_map = new QTableWidget;
-    m_map->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_map->horizontalHeader()->setDefaultSectionSize(110);
-    m_map->verticalHeader()->setDefaultSectionSize(44);
+    m_map = new FieldMap;
+    m_mapTools = new QWidget;
+    auto *tools = new QHBoxLayout(m_mapTools);
+    tools->setContentsMargins(0, 0, 0, 0);
+    m_mapScale = new QLabel;
+    m_mapScale->setMinimumWidth(130); // the same for most traits, so that the buttons stay in place
+    m_mapScale->setAlignment(Qt::AlignCenter);
+    tools->addWidget(m_mapScale);
+    QPushButton *smaller = addButton(tools, u"Zoom Out"_s, [this] { m_map->zoomBy(1 / 1.4); });
+    QPushButton *larger = addButton(tools, u"Zoom In"_s, [this] { m_map->zoomBy(1.4); });
+    QPushButton *whole = addButton(tools, u"Whole Field"_s, [this] { m_map->fit(); });
+    larger->setToolTip(u"Or pinch, or scroll with Cmd (Ctrl on Windows). Drag to move the map."_s);
+    connect(m_map, &FieldMap::zoomed, this, [=, this] {
+        smaller->setEnabled(!m_map->isFit());
+        whole->setEnabled(!m_map->isFit());
+        larger->setEnabled(m_map->canZoomIn());
+    });
+    m_mapTools->hide();
+    second->addWidget(m_mapTools);
     m_views = new QStackedWidget;
     m_views->addWidget(m_table);
     m_views->addWidget(m_map);
-    connect(m_showMap, &QCheckBox::toggled, this, [this](bool on) { m_views->setCurrentIndex(on ? 1 : 0); });
+    connect(m_showMap, &QCheckBox::toggled, this, [this](bool on) {
+        m_views->setCurrentIndex(on ? 1 : 0);
+        m_mapTools->setVisible(on);
+    });
     connect(m_mapTrait, &QComboBox::currentIndexChanged, this, &TrialsPage::drawMap);
 
     auto *actions = new QHBoxLayout;
@@ -420,53 +440,67 @@ void TrialsPage::loadGrid()
 
 void TrialsPage::drawMap()
 {
-    m_map->clear();
-    int ranges = 0, passes = 0;
-    for (const QVariantList &p : std::as_const(m_grid.plots)) {
-        ranges = std::max(ranges, p[8].toInt());
-        passes = std::max(passes, p[9].toInt());
-    }
-    if (ranges > 5000 || passes > 5000) { // positions are not real field positions
-        ranges = passes = 0;
-    }
-    m_map->setRowCount(ranges);
-    m_map->setColumnCount(passes);
-    const QSignalBlocker mapBlocker(m_map->model()); // see DataTable::fill
-    // Range 1 is at the bottom, as seen from the front of the field.
-    for (int r = 0; r < ranges; ++r)
-        m_map->setVerticalHeaderItem(r, new QTableWidgetItem(u"Range %1"_s.arg(ranges - r)));
-
     const qint64 traitId = m_mapTrait->currentData().toLongLong();
     double low = INFINITY, high = -INFINITY;
+    int minRange = INT_MAX, maxRange = 0, minPass = INT_MAX, maxPass = 0;
+    const auto hasPlace = [](const QVariantList &p) { return p[8].toInt() > 0 && p[9].toInt() > 0; };
     for (const QVariantList &p : std::as_const(m_grid.plots)) {
         const ObservedValue v = m_grid.values.value({p[0].toLongLong(), traitId});
         if (v.value.isValid() && !v.outlier) {
             low = std::min(low, v.value.toDouble());
             high = std::max(high, v.value.toDouble());
         }
+        if (hasPlace(p)) {
+            minRange = std::min(minRange, p[8].toInt());
+            maxRange = std::max(maxRange, p[8].toInt());
+            minPass = std::min(minPass, p[9].toInt());
+            maxPass = std::max(maxPass, p[9].toInt());
+        }
     }
+    const auto scaleColor = [](double x) { // yellow to green
+        return QColor(int(251 - 121 * x), int(234 - 36 * x), int(158 - 13 * x));
+    };
+    const auto shortText = [](const QVariant &value) { // the tooltip has all digits
+        bool number = false;
+        const double x = value.toDouble(&number);
+        if (!number || !value.isValid())
+            return cellText(value);
+        const int decimals = std::abs(x) >= 1000 ? 0 : std::abs(x) >= 100 ? 1 : 2;
+        const double unit = std::pow(10, decimals);
+        return QString::number(std::round(x * unit) / unit, 'f', QLocale::FloatingPointShortest);
+    };
+    QList<FieldMap::Plot> plots;
+    // Numbers that are far apart are not real field positions.
+    const bool real = maxRange - minRange <= 5000 && maxPass - minPass <= 5000;
     for (const QVariantList &p : std::as_const(m_grid.plots)) {
-        const int range = p[8].toInt(), pass = p[9].toInt();
-        if (range < 1 || pass < 1 || range > ranges || pass > passes)
+        if (!real || !hasPlace(p))
             continue;
         const ObservedValue v = m_grid.values.value({p[0].toLongLong(), traitId});
-        auto *item = new QTableWidgetItem(p[3].toString() + u'\n'
-                                          + (traitId ? cellText(v.value) : u"Rep %1"_s.arg(p[6].toString())));
-        item->setTextAlignment(Qt::AlignCenter);
-        item->setToolTip(u"%1\nRep %2%3%4"_s.arg(p[1].toString(), p[6].toString(),
-                                                p[7].isValid() ? u", block %1"_s.arg(p[7].toString()) : QString(),
-                                                p[5].toBool() ? u"\nCheck"_s : QString()));
-        QFont font = item->font();
-        font.setBold(p[5].toBool());
-        font.setStrikeOut(v.outlier);
-        item->setFont(font);
-        if (v.value.isValid() && !v.outlier && high > low) {
-            const double x = (v.value.toDouble() - low) / (high - low); // yellow to green
-            item->setBackground(QColor(int(250 - 180 * x), int(225 - 55 * x), int(110 - 20 * x), 170));
-        }
-        m_map->setItem(ranges - range, pass - 1, item);
+        const bool check = p[5].toBool();
+        FieldMap::Plot plot{p[8].toInt(), p[9].toInt(), p[3].toString(),
+                            traitId ? shortText(v.value) : u"Rep %1"_s.arg(p[6].toString()), {}, {}, {}, check, v.outlier};
+        plot.brief = traitId ? plot.value : plot.name;
+        plot.tip = p[3].toString() + (check ? u" (check)"_s : QString()) + u'\n' + p[1].toString();
+        if (traitId && v.value.isValid())
+            plot.tip += u"\n%1: %2%3"_s.arg(m_mapTrait->currentText(), cellText(v.value), v.outlier ? u" (outlier)"_s : QString());
+        plot.tip += u"\nRange %1, pass %2\nRep %3"_s.arg(p[8].toString(), p[9].toString(), p[6].toString());
+        if (p[7].isValid())
+            plot.tip += u", block %1"_s.arg(p[7].toString());
+        if (v.value.isValid() && !v.outlier && high > low)
+            plot.color = scaleColor((v.value.toDouble() - low) / (high - low));
+        else if (!traitId && check)
+            plot.color = QColor(190, 215, 245);
+        plots << plot;
     }
-    m_map->viewport()->update();
+    m_map->setPlots(plots);
+
+    // Colors must be explained when the plots are too small for text.
+    m_mapScale->setVisible(high > low || !traitId);
+    m_mapScale->setText(traitId ? u" %1 to %2 "_s.arg(shortText(low), shortText(high)) : u" Check "_s);
+    m_mapScale->setStyleSheet(traitId
+        ? u"color: black; padding: 2px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 %1, stop:1 %2)"_s
+              .arg(scaleColor(0).name(), scaleColor(1).name())
+        : u"color: black; padding: 2px; background: #bed7f5"_s);
 }
 
 void TrialsPage::saveCell(QTableWidgetItem *item)
