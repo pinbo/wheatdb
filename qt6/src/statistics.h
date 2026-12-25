@@ -17,6 +17,9 @@ struct Fit {
     QList<double> means;   // block-adjusted mean per entry
     double mean, min, max; // of the raw values
     double errorMs, cv, f, p, heritability, lsd;
+    double errorSs = 0, blockOnlySs = 0; // left over with lines and blocks, and with blocks only
+    int entries = 0, blocks = 0;         // with values
+    QList<double> residuals, fieldEffects; // per value; effects of the block, as the difference from the average
 };
 
 Fit fitEntries(const QList<PlotValue> &values, int entryCount, int blockCount);

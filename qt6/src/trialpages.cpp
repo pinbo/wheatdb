@@ -5,13 +5,16 @@
 #include "importdialog.h"
 #include "fieldmap.h"
 #include "labeldialog.h"
+#include "settings.h"
 #include "trialchooser.h"
 #include "widgets.h"
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDate>
 #include <QDialogButtonBox>
+#include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -23,15 +26,19 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QProgressDialog>
 #include <QRandomGenerator>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QTabWidget>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
+#include <memory>
 #include <numeric>
 
 using namespace Qt::StringLiterals;
@@ -705,6 +712,26 @@ AnalysisPage::AnalysisPage(Database &db) : Page(db)
     m_trials = new TrialChooser(db, u"Select one trial, or several (Cmd/Ctrl-click) to combine them:"_s);
     connect(m_trials, &TrialChooser::changed, this, &AnalysisPage::analyse);
 
+    // Choices are remembered, as a program mostly analyses its trials in one way.
+    m_terms = new QComboBox;
+    m_terms->addItem(u"From the trial design"_s, AnalysisModel::FromDesign);
+    m_terms->addItem(u"Lines only (CRD)"_s, AnalysisModel::LinesOnly);
+    m_terms->addItem(u"Lines and reps (RCBD)"_s, AnalysisModel::Reps);
+    m_terms->addItem(u"Lines, reps and blocks"_s, AnalysisModel::RepsAndBlocks);
+    m_correction = new QComboBox;
+    m_correction->addItem(u"None"_s, int(FieldCorrection::None));
+    m_correction->addItem(u"Ranges and passes"_s, int(FieldCorrection::RangePass));
+    m_correction->addItem(u"Ranges, passes and trend"_s, int(FieldCorrection::Trend));
+    m_correction->setToolTip(u"Corrects each plot for its place in the field, on top of reps and blocks.\n"
+                              "The trend is a smooth surface, for example for soil or water."_s);
+    for (const auto &[box, key] : {std::pair(m_terms, u"analysis/model"_s), std::pair(m_correction, u"analysis/correction"_s)}) {
+        box->setCurrentIndex(std::max(0, box->findData(appSettings().value(key, 0).toInt())));
+        connect(box, &QComboBox::currentIndexChanged, this, [this, box, key] {
+            appSettings().setValue(key, box->currentData().toInt());
+            analyse();
+        });
+    }
+
     m_entries = new DataTable(u"line_means"_s);
     m_traits = new DataTable(u"trait_statistics"_s);
     connect(m_traits, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
@@ -729,8 +756,13 @@ AnalysisPage::AnalysisPage(Database &db) : Page(db)
     auto *upperLayout = new QVBoxLayout(upper);
     upperLayout->setContentsMargins(0, 0, 0, 0);
     auto *options = new QHBoxLayout;
-    options->addWidget(new QLabel(u"<b>Line means</b>, adjusted for reps and blocks"_s));
+    m_heading = new QLabel(u"<b>Line means</b>"_s);
+    options->addWidget(m_heading);
     options->addStretch();
+    options->addWidget(new QLabel(u"Model:"_s));
+    options->addWidget(m_terms);
+    options->addWidget(new QLabel(u"Field correction:"_s));
+    options->addWidget(m_correction);
     m_percent = new QCheckBox(u"As % of the check mean"_s);
     connect(m_percent, &QCheckBox::toggled, this, &AnalysisPage::analyse);
     options->addWidget(m_percent);
@@ -738,14 +770,71 @@ AnalysisPage::AnalysisPage(Database &db) : Page(db)
     upperLayout->addWidget(m_entries);
     auto *lower = new QWidget;
     auto *lowerLayout = new QVBoxLayout(lower);
-    lowerLayout->setContentsMargins(0, 0, 0, 0);
-    lowerLayout->addWidget(new QLabel(u"<b>Trait statistics.</b> Double-click an index weight to change it; use a "
+    lowerLayout->addWidget(new QLabel(u"Double-click an index weight to change it; use a "
                                        "negative weight where low is good (disease, height)."_s));
     lowerLayout->addWidget(m_traits);
+
+    // One trait: analysis of variance, and the field
+    m_trait = new QComboBox;
+    m_trait->setMinimumWidth(180);
+    connect(m_trait, &QComboBox::currentIndexChanged, this, &AnalysisPage::showTrait);
+    m_anova = new DataTable(u"anova"_s);
+    m_field = new DataTable(u"field_model"_s);
+    m_traitNotes = new QLabel;
+    m_traitNotes->setWordWrap(true);
+    m_traitNotes->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto *anova = new QWidget;
+    auto *anovaLayout = new QVBoxLayout(anova);
+    auto *tables = new QSplitter;
+    tables->addWidget(m_anova);
+    tables->addWidget(m_field);
+    tables->setSizes({450, 600});
+    anovaLayout->addWidget(tables, 1);
+    auto *anovaBottom = new QHBoxLayout;
+    anovaBottom->addWidget(m_traitNotes, 1);
+    addButton(anovaBottom, u"Export ANOVA..."_s, [this] { m_anova->exportCsv(u"anova.csv"_s); });
+    anovaLayout->addLayout(anovaBottom);
+
+    m_fieldMap = new FieldMap;
+    m_mapOf = new QComboBox;
+    m_mapOf->addItems({u"Residuals (left over)"_s, u"Field effects (removed)"_s, u"Observed values"_s});
+    connect(m_mapOf, &QComboBox::currentIndexChanged, this, &AnalysisPage::drawField);
+    m_mapScale = new QLabel;
+    m_mapScale->setMinimumWidth(160);
+    m_mapScale->setAlignment(Qt::AlignCenter);
+    auto *field = new QWidget;
+    auto *fieldLayout = new QVBoxLayout(field);
+    auto *fieldTop = new QHBoxLayout;
+    fieldTop->addWidget(new QLabel(u"Show:"_s));
+    fieldTop->addWidget(m_mapOf);
+    fieldTop->addWidget(m_mapScale);
+    fieldTop->addStretch();
+    addButton(fieldTop, u"Zoom Out"_s, [this] { m_fieldMap->zoomBy(1 / 1.4); });
+    addButton(fieldTop, u"Zoom In"_s, [this] { m_fieldMap->zoomBy(1.4); });
+    addButton(fieldTop, u"Whole Field"_s, [this] { m_fieldMap->fit(); });
+    fieldLayout->addLayout(fieldTop);
+    fieldLayout->addWidget(m_fieldMap, 1);
+
+    m_below = new QTabWidget;
+    m_below->addTab(lower, u"Trait Statistics"_s);
+    m_below->addTab(anova, u"ANOVA"_s);
+    m_below->addTab(field, u"Field Map"_s);
+    auto *corner = new QWidget;
+    auto *cornerLayout = new QHBoxLayout(corner);
+    cornerLayout->setContentsMargins(0, 0, 0, 2);
+    cornerLayout->addWidget(new QLabel(u"Trait:"_s));
+    cornerLayout->addWidget(m_trait);
+    corner->hide();
+    m_below->setCornerWidget(corner);
+    connect(m_below, &QTabWidget::currentChanged, this, [this, corner](int tab) {
+        corner->setVisible(tab > 0);
+        showTrait();
+    });
     right->addWidget(upper);
-    right->addWidget(lower);
-    right->setStretchFactor(0, 3);
+    right->addWidget(m_below);
+    right->setStretchFactor(0, 1);
     right->setStretchFactor(1, 1);
+    right->setSizes({380, 330});
     auto *splitter = new QSplitter;
     splitter->addWidget(m_trials);
     splitter->addWidget(right);
@@ -782,11 +871,161 @@ void AnalysisPage::useSubset()
     m_trials->useSubset();
 }
 
+AnalysisModel AnalysisPage::model()
+{
+    AnalysisModel model;
+    model.terms = AnalysisModel::Terms(m_terms->currentData().toInt());
+    model.correction = FieldCorrection(m_correction->currentData().toInt());
+    // A field model takes a moment for every trial and trait.
+    struct State {
+        QElapsedTimer time;
+        std::unique_ptr<QProgressDialog> dialog;
+    };
+    auto state = std::make_shared<State>();
+    state->time.start();
+    model.progress = [state, this](int done, int total) {
+        if (state->time.elapsed() < 1000)
+            return true;
+        if (!state->dialog) {
+            state->dialog = std::make_unique<QProgressDialog>(u"Correcting for the field..."_s, u"Stop"_s, 0, total, this);
+            state->dialog->setWindowTitle(u"Analysis"_s);
+            state->dialog->setWindowModality(Qt::ApplicationModal);
+            state->dialog->setMinimumDuration(0);
+            state->dialog->setAutoClose(false);
+            state->dialog->show();
+        }
+        state->dialog->setValue(done);
+        QCoreApplication::processEvents();
+        return !state->dialog->wasCanceled();
+    };
+    return model;
+}
+
+void AnalysisPage::showTrait()
+{
+    if (m_below->currentIndex() == 0)
+        return; // made when it is looked at
+    m_traitAnalysis = {};
+    const qint64 trait = m_trait->currentData().toLongLong();
+    if (trait)
+        attempt(this, u"Analysis Error"_s, [&] {
+            m_traitAnalysis = m_db.analyseTrait(m_trials->trials(), trait, m_trials->subsetOnly(), model());
+        });
+    const TraitAnalysis &a = m_traitAnalysis;
+    const auto probability = [](double p) {
+        return std::isnan(p) ? QVariant() : p < 0.0001 ? QVariant(u"< 0.0001"_s) : rounded(p, 4);
+    };
+    const auto stars = [](double p) {
+        return p < 0.001 ? u"***"_s : p < 0.01 ? u"**"_s : p < 0.05 ? u"*"_s : std::isnan(p) ? QString() : u"ns"_s;
+    };
+    const auto number = [](double x) { // sums of squares can be very large or small
+        return std::isnan(x) ? QVariant() : x < 1e-9 ? QVariant(u"0"_s) : QVariant(QString::number(x, 'f', std::abs(x) >= 1000 ? 0 : std::abs(x) >= 1 ? 2 : 4));
+    };
+    Rows rows;
+    for (const TraitAnalysis::Row &r : a.anova) {
+        rows << QVariantList{rows.size() + 1, r.source, int(r.df), number(r.ss), number(r.ms), rounded(r.f), probability(r.p), stars(r.p)};
+    }
+    m_anova->setRows({u"Source"_s, u"df"_s, u"Sum of Squares"_s, u"Mean Square"_s, u"F"_s, u"P"_s, u"Signif."_s}, rows);
+
+    rows.clear();
+    if (a.field.fitted) {
+        rows << QVariantList{1, u"Line (tested)"_s, QVariant(), int(a.field.lineDf), rounded(a.field.f), probability(a.field.p)};
+        for (const VarianceComponent &c : a.field.components)
+            rows << QVariantList{rows.size() + 1, c.source, number(c.variance), rounded(c.effectiveDf, 1), QVariant(), QVariant()};
+    }
+    m_field->setRows({u"With Field Correction"_s, u"Variance"_s, u"df (effective)"_s, u"F"_s, u"P"_s}, rows);
+    m_field->setVisible(a.field.fitted);
+
+    QStringList notes;
+    if (a.field.fitted) {
+        const double efficiency = std::pow(a.lsd / a.correctedLsd, 2);
+        notes << u"Field correction changes the LSD from %1 to %2, %3."_s
+                     .arg(rounded(a.lsd).toString(), rounded(a.correctedLsd).toString(),
+                          efficiency < 1.05 ? u"so it hardly helps here"_s
+                                            : u"as good as %1 times the reps"_s.arg(QString::number(efficiency, 'f', 1)));
+    }
+    QStringList far;
+    for (const TraitAnalysis::Plot &p : a.plots) {
+        if (std::abs(p.standardized) > 3.5)
+            far << u"%1 (%2, %3)"_s.arg(p.barcode, p.designation, cellText(p.value));
+    }
+    if (!far.isEmpty()) {
+        notes << u"Check these plots, which are far from what the model expects: %1%2."_s
+                     .arg(far.first(std::min<qsizetype>(5, far.size())).join(u", "_s),
+                          far.size() > 5 ? u" and %1 more"_s.arg(far.size() - 5) : QString());
+    }
+    m_traitNotes->setText((notes + a.notes).join(u'\n'));
+    drawField();
+}
+
+void AnalysisPage::drawField()
+{
+    const int what = m_mapOf->currentIndex(); // residuals, field effects, values
+    const auto valueOf = [what](const TraitAnalysis::Plot &p) { return what == 0 ? p.residual : what == 1 ? p.fieldEffect : p.value; };
+    double low = INFINITY, high = -INFINITY;
+    for (const TraitAnalysis::Plot &p : std::as_const(m_traitAnalysis.plots)) {
+        low = std::min(low, valueOf(p));
+        high = std::max(high, valueOf(p));
+    }
+    if (what < 2) { // around zero
+        high = std::max(std::abs(low), std::abs(high));
+        low = -high;
+    }
+    const auto color = [what](double x) { // 0 to 1
+        if (what == 2)
+            return QColor(int(251 - 121 * x), int(234 - 36 * x), int(158 - 13 * x)); // as in Trials & Plots
+        const double strength = std::abs(2 * x - 1);
+        return x < 0.5 ? QColor(int(245 - 11 * strength), int(245 - 105 * strength), int(243 - 133 * strength))  // orange: low
+                       : QColor(int(245 - 130 * strength), int(245 - 70 * strength), int(243 - 7 * strength)); // blue: high
+    };
+    const auto text = [](double x) { return QString::number(x, 'f', std::abs(x) >= 1000 ? 0 : std::abs(x) >= 100 ? 1 : 2); };
+    QList<FieldMap::Plot> plots;
+    int lowRange = INT_MAX, highRange = 0, lowPass = INT_MAX, highPass = 0;
+    for (const TraitAnalysis::Plot &p : std::as_const(m_traitAnalysis.plots)) {
+        if (p.range < 1 || p.pass < 1)
+            continue;
+        lowRange = std::min(lowRange, p.range);
+        highRange = std::max(highRange, p.range);
+        lowPass = std::min(lowPass, p.pass);
+        highPass = std::max(highPass, p.pass);
+        const QString value = text(valueOf(p));
+        FieldMap::Plot plot{p.range, p.pass, p.designation, value, value, {}, {}, std::abs(p.standardized) > 3.5, false};
+        plot.tip = u"%1%2\n%3\nObserved: %4\nField effect: %5\nResidual: %6 (%7 SD)\nRange %8, pass %9"_s
+                       .arg(p.designation, p.check ? u" (check)"_s : QString(), p.barcode, cellText(p.value), text(p.fieldEffect),
+                            text(p.residual), QString::number(p.standardized, 'f', 1), QString::number(p.range), QString::number(p.pass));
+        if (high > low)
+            plot.color = color((valueOf(p) - low) / (high - low));
+        plots << plot;
+    }
+    if (highRange - lowRange > 5000 || highPass - lowPass > 5000) // not real positions
+        plots.clear();
+    m_fieldMap->setPlots(plots);
+    m_fieldMap->setEmptyText(m_trials->trials().size() > 1 ? u"Select one trial to see its field."_s
+                                                           : u"There are no plots with values, ranges and passes to show."_s);
+    m_mapScale->setVisible(high > low && !plots.isEmpty());
+    m_mapScale->setText(u" %1 to %2 "_s.arg(text(low), text(high)));
+    m_mapScale->setStyleSheet(u"color: black; padding: 2px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 %1, "
+                               "stop:0.5 %2, stop:1 %3)"_s.arg(color(0).name(), color(0.5).name(), color(1).name()));
+}
+
 void AnalysisPage::analyse()
 {
     const QList<qint64> ids = m_trials->trials();
-    attempt(this, u"Analysis Error"_s, [&] {
-        const Analysis a = m_db.analyse(ids, {}, m_trials->subsetOnly());
+    const bool done = attempt(this, u"Analysis Error"_s, [&] {
+        const Analysis a = m_db.analyse(ids, {}, m_trials->subsetOnly(), model());
+        const bool corrected = std::any_of(a.efficiency.cbegin(), a.efficiency.cend(), [](double e) { return !std::isnan(e); });
+        static const QStringList adjusted{u"adjusted as the trial design asks"_s, u"not adjusted for reps or blocks"_s,
+                                          u"adjusted for reps"_s, u"adjusted for reps and blocks"_s};
+        m_heading->setText(u"<b>Line means</b>, %1%2"_s.arg(adjusted[m_terms->currentData().toInt()],
+                                                          corrected ? u" and for the field"_s : QString()));
+        {
+            const QSignalBlocker blocker(m_trait);
+            const QVariant before = m_trait->currentData();
+            m_trait->clear();
+            for (const Trait &t : a.traits)
+                m_trait->addItem(t.name, t.id);
+            m_trait->setCurrentIndex(std::max(0, m_trait->findData(before)));
+        }
         const QList<double> index = selectionIndex(a);
         QList<int> order(a.entries.size());
         std::iota(order.begin(), order.end(), 0);
@@ -841,10 +1080,15 @@ void AnalysisPage::analyse()
             rows << QVariantList{a.traits[t].id, columnTitle(a.traits[t]), a.traits[t].weight, f.count,
                                  rounded(f.mean), rounded(f.min), rounded(f.max), rounded(f.cv, 1), rounded(f.lsd),
                                  rounded(f.heritability), f.p < 0.0001 ? QVariant(u"< 0.0001"_s) : rounded(f.p, 4), f.errorDf > 0 ? QVariant(f.errorDf) : QVariant()};
+            if (corrected)
+                rows.last() << rounded(a.efficiency[t], 0);
         }
-        m_traits->setRows({u"Trait"_s, u"Index Weight"_s, ids.size() > 1 ? u"Trial Means"_s : u"Plots"_s, u"Mean"_s,
+        QStringList statistics{u"Trait"_s, u"Index Weight"_s, ids.size() > 1 ? u"Trial Means"_s : u"Plots"_s, u"Mean"_s,
                            u"Min"_s, u"Max"_s, u"CV (%)"_s, u"LSD 0.05"_s, u"Heritability"_s, u"P (lines)"_s,
-                           u"Error df"_s}, rows);
+                           u"Error df"_s};
+        if (corrected)
+            statistics << u"Efficiency (%)"_s;
+        m_traits->setRows(statistics, rows);
         const QSignalBlocker blocker(m_traits);
         for (int r = 0; r < m_traits->rowCount(); ++r) {
             QTableWidgetItem *item = m_traits->item(r, 1);
@@ -852,7 +1096,11 @@ void AnalysisPage::analyse()
             item->setData(TraitRole, m_traits->rowId(r));
         }
 
-        QStringList notes = m_trials->subsetNotes() + a.notes;
+        QStringList notes = m_trials->subsetNotes() + a.notes.first(std::min<qsizetype>(6, a.notes.size()));
+        if (a.notes.size() > 6)
+            notes << u"... and %1 more notes like these."_s.arg(a.notes.size() - 6);
+        if (corrected)
+            notes << u"Efficiency: how much the field correction is worth. 150% is as good as 1.5 times the reps; below 100% it does not help."_s;
         if (std::any_of(a.fits.cbegin(), a.fits.cend(), [](const Fit &f) { return f.connected && f.errorDf < 6; }))
             notes << u"Fewer than 6 error degrees of freedom: treat CV, LSD, heritability and P as rough guides only."_s;
         if (!a.entries.isEmpty() && std::none_of(a.entries.cbegin(), a.entries.cend(), [](const auto &e) { return e.check; }))
@@ -861,6 +1109,14 @@ void AnalysisPage::analyse()
             notes << u"Green or red: better or worse than the check mean by more than the LSD, for traits with an index weight."_s;
         m_notes->setText(notes.join(u'\n'));
     });
+    if (!done) { // results of other trials or another model would mislead
+        const QSignalBlocker blocker(m_trait);
+        m_trait->clear();
+        m_entries->setRows({}, {});
+        m_traits->setRows({}, {});
+        m_notes->setText(u"There are no results. Select the trials again, or choose another field correction."_s);
+    }
+    showTrait();
 }
 
 void AnalysisPage::advance()

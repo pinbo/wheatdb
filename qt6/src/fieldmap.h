@@ -3,6 +3,7 @@
 #include <QAbstractScrollArea>
 #include <QColor>
 #include <QList>
+#include <QString>
 
 // A trial as seen from the front of the field, from the whole field in the window to single plots.
 class FieldMap : public QAbstractScrollArea {
@@ -18,6 +19,8 @@ public:
     };
     explicit FieldMap(QWidget *parent = nullptr);
     void setPlots(const QList<Plot> &plots); // the zoom stays if the field has the same size
+
+    void setEmptyText(const QString &text); // shown without plots
 
     void fit(); // the whole field, also when the window changes
     void zoomBy(double factor) { zoomBy(factor, viewport()->rect().center()); }
@@ -52,4 +55,5 @@ private:
     double m_zoom = 1; // of the normal size
     int m_left = 0, m_top = 0; // headers
     QPoint m_dragged;
+    QString m_emptyText = QStringLiteral("The plots of this trial have no ranges and passes.");
 };

@@ -13,7 +13,10 @@ Written in C++ with Qt 6.
   accessions and phenotypes
 - **Search**: find plots or lines by any mix of trial, line, trait and marker conditions, then export, analyze, chart or
   label just those
-- **Analysis**: adjusted means, LSD, CV, heritability and a selection index, over one or several trials
+- **Analysis**: ANOVA by trial design, correction for ranges, passes and field trend, adjusted means, LSD, CV,
+  heritability and a selection index, over one or several trials
+- **R**: run ready-made or your own R scripts on the selected trials (BLUPs, stability, GGE biplot and more), or go on in
+  RStudio
 - **Charts**: box plots, histograms, scatter plots, ranked means and trait correlations
 - **Markers**: KASP plates, and a lines × markers view colored by favorable allele
 - **Seed inventory**: seed lots with a record of every withdrawal
@@ -26,7 +29,7 @@ The [user guide](qt6/README.md) explains each part.
 ## Build
 
 You need CMake 3.21 or later, a C++20 compiler and Qt 6.5 or later. Labels also need the `typst` program,
-which downloads its barcode package the first time.
+which downloads its barcode package the first time. The R tab needs [R](https://cran.r-project.org).
 On macOS with [Homebrew](https://brew.sh):
 
 ```bash

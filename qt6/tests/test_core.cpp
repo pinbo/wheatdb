@@ -1,4 +1,5 @@
 #include "database.h"
+#include "rrunner.h"
 #include "settings.h"
 #include "filter.h"
 #include "labels.h"
@@ -11,6 +12,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 
 #include <cmath>
 
@@ -408,6 +410,142 @@ private slots:
         QVERIFY(std::abs(means[u"A"_s] - 60) < 1e-9);
         QVERIFY(std::abs(means[u"B"_s] - 70) < 1e-9);
         QVERIFY(std::abs(means[u"C"_s] - 65) < 1e-9);
+    }
+
+    // The expected numbers come from R (lm and mgcv::gam with REML) on tests/data/field_trials.csv, made-up trials
+    // with field trends, lost plots and only some lines in common.
+    void analysisOfVariance()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const Table all = readTable(QStringLiteral(TEST_DATA) + u"/field_trials.csv"_s);
+        for (const QString code : {u"F1"_s, u"F2"_s, u"F3"_s}) {
+            QByteArray text = "plot_barcode,designation,rep,range_row,pass_col,GY_BUAC\n";
+            for (qsizetype i = 0; i < all.rows.size(); ++i) {
+                if (all.at(i, u"trial"_s).toString() != code)
+                    continue;
+                QStringList cells;
+                for (const QString &c : {u"barcode"_s, u"line"_s, u"rep"_s, u"range"_s, u"pass"_s, u"y"_s})
+                    cells << all.at(i, c).toString();
+                text += cells.join(u',').toUtf8() + '\n';
+            }
+            TrialInfo t = trial();
+            t.code = code;
+            db.importFieldBook(csv(text), t);
+        }
+        const auto near = [](double a, double b, double relative = 1e-6) { return std::abs(a - b) <= relative * std::abs(b); };
+        const auto design = [&](qint64 id, const QString &name) { db.save(u"trials"_s, id, {{u"experimental_design"_s, name}}); };
+        for (qint64 id : {1, 2, 3})
+            design(id, u"RCBD"_s);
+        const qint64 yield = db.measuredTraits({1}, false)[0].id;
+
+        TraitAnalysis a = db.analyseTrait({1}, yield);
+        QCOMPARE(a.anova.size(), 4);
+        QCOMPARE(a.anova[0].source, u"Rep"_s);
+        QVERIFY(a.anova[0].df == 2 && near(a.anova[0].ss, 592.3774486) && near(a.anova[0].p, 1.966016794e-04));
+        QCOMPARE(a.anova[1].source, u"Line"_s);
+        QVERIFY(a.anova[1].df == 15 && near(a.anova[1].ss, 2269.9271111) && near(a.anova[1].f, 5.937171892)
+                && near(a.anova[1].p, 2.171459385e-05));
+        QVERIFY(a.anova[2].df == 29 && near(a.anova[2].ms, 25.48830939));
+        QVERIFY(a.anova[3].df == 46 && near(a.anova[3].ss, 592.3774486 + 2269.9271111 + 739.1609722));
+        QCOMPARE(a.plots.size(), 47);
+        double sum = 0;
+        for (const TraitAnalysis::Plot &p : std::as_const(a.plots))
+            sum += p.residual * p.residual;
+        QVERIFY(near(sum, 739.1609722));
+
+        // The model follows the design, unless another one is chosen.
+        design(1, u"CRD"_s);
+        QCOMPARE(db.analyseTrait({1}, yield).anova.size(), 3);
+        QVERIFY(!db.analyse({1}).notes.isEmpty());
+        AnalysisModel reps;
+        reps.terms = AnalysisModel::Reps;
+        QCOMPARE(db.analyseTrait({1}, yield, false, reps).anova.size(), 4);
+        QVERIFY(db.analyse({1}).fits[0].errorDf == 31 && db.analyse({1}, {}, false, reps).fits[0].errorDf == 29);
+        design(1, u"RCBD"_s);
+        QCOMPARE(termsOfDesign(u"Alpha-lattice"_s), AnalysisModel::RepsAndBlocks);
+        QCOMPARE(termsOfDesign(QString()), AnalysisModel::RepsAndBlocks);
+
+        // Several trials: lines are tested against line x trial.
+        a = db.analyseTrait({1, 2, 3}, yield);
+        const QStringList sources{u"Trial"_s, u"Rep in trial"_s, u"Line"_s, u"Line × trial"_s, u"Error"_s, u"Total"_s};
+        const QList<double> df{2, 5, 19, 26, 71, 123}, ss{6090.0828166, 1261.9890620, 5735.2092743, 772.5037088, 2037.7669931};
+        QCOMPARE(a.anova.size(), 6);
+        for (int i = 0; i < 6; ++i) {
+            QCOMPARE(a.anova[i].source, sources[i]);
+            QCOMPARE(a.anova[i].df, df[i]);
+            QVERIFY(i == 5 || near(a.anova[i].ss, ss[i]));
+        }
+        QVERIFY(near(a.anova[2].f, 301.85311970 / 29.71168111) && near(a.anova[3].f, 1.035216178));
+
+        // Field correction
+        AnalysisModel field;
+        field.correction = FieldCorrection::RangePass;
+        a = db.analyseTrait({1}, yield, false, field);
+        QVERIFY(a.field.fitted);
+        QVERIFY(near(a.field.components[0].variance, 23.6647154, 1e-3) && near(a.field.components[1].variance, 2.0268358, 1e-3)
+                && near(a.field.components[2].variance, 3.0797207, 1e-3));
+        QVERIFY(near(a.field.f, 38.9522267, 1e-3) && near(a.correctedLsd, 3.91215343, 1e-3) && a.correctedLsd < a.lsd);
+        const Analysis corrected = db.analyse({1, 2}, {}, false, field);
+        QVERIFY(corrected.efficiency[0] > 100);
+        QVERIFY(std::isnan(db.analyse({1, 2}).efficiency[0]));
+        a = db.analyseTrait({2}, yield, false, field);
+        QVERIFY(near(a.field.f, 11.3928341, 1e-3) && near(a.correctedLsd, 5.43037642, 1e-3));
+
+        field.correction = FieldCorrection::Trend;
+        a = db.analyseTrait({1}, yield, false, field); // only 4 passes
+        QVERIFY(a.field.fitted && a.field.noTrend && a.field.components.size() == 3 && a.plots.size() == 47);
+        QVERIFY(db.analyse({1}, {}, false, field).notes.join(u' ').contains(u"too few ranges"_s));
+        a = db.analyseTrait({2}, yield, false, field);
+        QVERIFY(a.field.fitted && !a.field.noTrend && near(a.correctedLsd, 4.126698, 2e-3) && near(a.field.components.last().variance, 3.89221, 5e-3));
+        field.progress = [](int, int) { return false; };
+        QVERIFY_THROWS_EXCEPTION(Error, db.analyse({1, 2, 3}, {}, false, field));
+
+        // The table for other programs
+        db.setOutlier(1, yield, true);
+        const Rows table = rowsOf([&](const RowSink &sink) { db.plotTable({1, 2}, sink); });
+        QCOMPARE(table[0].size(), 15);
+        QCOMPARE(table[0].last().toString(), u"GY_BUAC"_s);
+        qsizetype values = 0;
+        for (const QVariantList &row : table)
+            values += row.size() == 15 && row.last().typeId() == QMetaType::Double;
+        QCOMPARE(values, table.size() - 2); // the names and the outlier
+    }
+
+    void runInR()
+    {
+        QVERIFY(rTemplates().size() > 5);
+        for (const RTemplate &t : rTemplates())
+            QVERIFY(!rTemplateText(t).isEmpty());
+        QCOMPARE(rText(u"a\"b\\"_s), u"\"a\\\"b\\\\\""_s);
+        if (findRscript().isEmpty())
+            QSKIP("R is not installed");
+        Database db(newPath(u".sqlite"_s));
+        db.importFieldBook(csv("plot_barcode,designation,rep,range_row,pass_col,GY_BUAC\n"
+                               "P1,\"A, \"\"x\"\"\",1,1,1,50.25\nP2,007,1,1,2,60\nP3,NA1,2,2,1,\n"), trial());
+        const auto run = [&](const QString &script, bool stop = false) {
+            RRunner r;
+            QString text;
+            bool good = false;
+            QEventLoop loop;
+            connect(&r, &RRunner::output, this, [&](const QString &s) { text += s; });
+            connect(&r, &RRunner::finished, this, [&](bool ok, bool) { good = ok; loop.quit(); });
+            r.start(db, {1}, false, u"GY_BUAC"_s, script);
+            if (stop)
+                QTimer::singleShot(300, &r, &RRunner::stop);
+            QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+            loop.exec();
+            return std::tuple(good, text, r.plots().size(), r.resultFile().isEmpty() ? Table() : readTable(r.resultFile()));
+        };
+        const auto [good, text, plots, table] = run(u"cat(trait, sum(plots$GY_BUAC, na.rm = TRUE), nrow(with_trait()))\nplot(1)\nplot(2)\n"
+                                                      "result <- plots[c('line', 'rep')]"_s);
+        QVERIFY2(good, qPrintable(text));
+        QVERIFY(text.contains(u"GY_BUAC 110.25 2"_s));
+        QCOMPARE(plots, 2);
+        QCOMPARE(table.at(0, u"line"_s).toString(), u"A, \"x\""_s);
+        QCOMPARE(table.at(1, u"line"_s).toString(), u"007"_s);
+        const auto failed = run(u"result <- data.frame(a = 1)\nstop('oh no')"_s);
+        QVERIFY(!std::get<0>(failed) && std::get<1>(failed).contains(u"oh no"_s) && std::get<3>(failed).rows.size() == 1);
+        QVERIFY(!std::get<0>(run(u"Sys.sleep(20)"_s, true)));
     }
 
     void traitInOneOfTwoTrials()

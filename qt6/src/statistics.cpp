@@ -153,7 +153,8 @@ Fit fitEntries(const QList<PlotValue> &values, int entryCount, int blockCount)
     }
     solve(a, effect);
 
-    int entries = 0;
+    int &entries = fit.entries;
+    fit.blocks = int(nb);
     double inverseN = 0;
     for (int e = 0; e < entryCount; ++e) {
         if (entryN[e] == 0)
@@ -166,10 +167,12 @@ Fit fitEntries(const QList<PlotValue> &values, int entryCount, int blockCount)
         fit.means[e] = sum / entryN[e];
     }
 
-    double errorSs = 0, blockOnlySs = 0;
+    double &errorSs = fit.errorSs, &blockOnlySs = fit.blockOnlySs;
     for (const PlotValue &v : values) {
         const double residual = v.value - fit.means[v.entry] - effect[blockIndex[v.block]];
         const double fromBlock = v.value - blockSum[v.block] / blockN[v.block];
+        fit.residuals << residual;
+        fit.fieldEffects << effect[blockIndex[v.block]];
         errorSs += residual * residual;
         blockOnlySs += fromBlock * fromBlock;
     }

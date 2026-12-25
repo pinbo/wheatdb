@@ -40,6 +40,12 @@ void FieldMap::setPlots(const QList<Plot> &plots)
     emit zoomed();
 }
 
+void FieldMap::setEmptyText(const QString &text)
+{
+    m_emptyText = text;
+    viewport()->update();
+}
+
 QSizeF FieldMap::fitSize() const
 {
     if (m_field.isEmpty())
@@ -124,7 +130,7 @@ void FieldMap::paintEvent(QPaintEvent *)
     const QRect view = viewport()->rect();
     painter.fillRect(view, palette().base());
     if (m_field.isEmpty()) {
-        painter.drawText(view, Qt::AlignCenter, u"The plots of this trial have no ranges and passes."_s);
+        painter.drawText(view, Qt::AlignCenter, m_emptyText);
         return;
     }
     const QSizeF cell = cellSize();

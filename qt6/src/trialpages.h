@@ -7,6 +7,7 @@
 class FieldMap;
 class QSpinBox;
 class QStackedWidget;
+class QTabWidget;
 class QTableWidget;
 class QTableWidgetItem;
 class TrialChooser;
@@ -91,9 +92,24 @@ signals:
 private:
     void analyse();
     void advance();
+    AnalysisModel model(); // with a progress window for long analyses
+    void showTrait();      // analysis of variance and field map
+    void drawField();
 
     TrialChooser *m_trials;
+    QLabel *m_heading;
+    QComboBox *m_terms;
+    QComboBox *m_correction;
     QCheckBox *m_percent;
+    QTabWidget *m_below;
+    QComboBox *m_trait;
+    QLabel *m_traitNotes;
+    DataTable *m_anova;
+    DataTable *m_field;
+    QComboBox *m_mapOf;
+    QLabel *m_mapScale;
+    FieldMap *m_fieldMap;
+    TraitAnalysis m_traitAnalysis;
     DataTable *m_entries;
     DataTable *m_traits;
     QLabel *m_notes;

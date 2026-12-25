@@ -5,7 +5,7 @@
 #include "pedigree.h"
 #include "search.h"
 #include "sql.h"
-#include "statistics.h"
+#include "fieldmodel.h"
 #include "tablereader.h"
 
 #include <QHash>
@@ -85,8 +85,37 @@ struct Analysis {
     QList<Trait> traits;
     QList<Fit> fits; // one per trait
     QList<AnalysisEntry> entries;
+    QList<double> efficiency; // of the field correction in %, one per trait, NaN without
     QStringList notes;
     int outliers = 0; // values left out
+};
+
+struct AnalysisModel {
+    enum Terms { FromDesign, LinesOnly, Reps, RepsAndBlocks };
+    Terms terms = FromDesign;
+    FieldCorrection correction = FieldCorrection::None;
+    std::function<bool(int, int)> progress = {}; // done, total; false stops the analysis
+};
+AnalysisModel::Terms termsOfDesign(const QString &design); // the experimental design of a trial
+
+// Everything about one trait: the analysis of variance, and what the model says about each plot.
+struct TraitAnalysis {
+    struct Row {
+        QString source;
+        double df, ss, ms, f, p; // NaN if there is none
+    };
+    struct Plot {
+        QString barcode, designation;
+        int rep, range, pass;
+        bool check;
+        double value, fieldEffect, residual;
+        double standardized; // residual in standard deviations
+    };
+    QList<Row> anova;                    // without field correction
+    FieldFit field;                      // one trial with field correction
+    double lsd = 0, correctedLsd = 0;
+    QList<Plot> plots;                   // of one trial
+    QStringList notes;
 };
 
 // Sum of weight x standardised mean, NaN where a weighted trait is missing.
@@ -253,7 +282,13 @@ public:
     QSet<qint64> subsetTrials();
 
     // Of all traits, or only of those given.
-    Analysis analyse(const QList<qint64> &trialIds, const QList<qint64> &traitIds = {}, bool subsetOnly = false);
+    Analysis analyse(const QList<qint64> &trialIds, const QList<qint64> &traitIds = {}, bool subsetOnly = false,
+                     const AnalysisModel &model = {});
+    TraitAnalysis analyseTrait(const QList<qint64> &trialIds, qint64 traitId, bool subsetOnly = false,
+                               const AnalysisModel &model = {});
+    // For other programs: one row per plot without outliers. The first row has the column names; the traits
+    // follow the last fixed column, pass.
+    void plotTable(const QList<qint64> &trialIds, const RowSink &sink, bool subsetOnly = false);
     QList<Trait> measuredTraits(const QList<qint64> &trialIds, bool subsetOnly = false); // numeric, with values in these trials
     // Plots with their numeric values of these traits. Values marked as outliers are left out and counted.
     QList<ChartRecord> chartRecords(const QList<qint64> &trialIds, const QList<qint64> &traitIds, int *outliers = nullptr,
@@ -315,6 +350,9 @@ private:
     bool m_inTransaction = false;
     bool m_waiting = false; // a command typed by the user is running, or waits for an answer
     QString m_backedUp;     // path of the database backed up before a change by hand
+    struct TrialData;
+    QList<TrialData> trialData(const QList<qint64> &trialIds, const QList<qint64> &traitIds, bool subsetOnly,
+                               AnalysisModel::Terms terms, Analysis &result);
     SqlLog m_log;
     Subset m_subset;
 };

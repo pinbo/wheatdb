@@ -2,6 +2,7 @@
 
 #include "chartspage.h"
 #include "pedigreepage.h"
+#include "rpage.h"
 #include "searchpage.h"
 #include "settings.h"
 #include "sqlpage.h"
@@ -211,11 +212,12 @@ void MainWindow::buildPages()
         auto *analysis = new AnalysisPage(m_db);
         auto *search = new SearchPage(m_db);
         auto *charts = new ChartsPage(m_db);
+        auto *r = new RPage(m_db);
         m_germplasm = germplasm;
         m_trials = trials;
         const QList<std::pair<Page *, QString>> pages{
             {search, u"Search"_s}, {trials, u"Trials && Plots"_s}, {analysis, u"Analysis && Selection"_s},
-            {charts, u"Charts"_s}, {germplasm, u"Germplasm"_s}, {pedigree, u"Pedigree"_s},
+            {charts, u"Charts"_s}, {r, u"R"_s}, {germplasm, u"Germplasm"_s}, {pedigree, u"Pedigree"_s},
             {new CrossesPage(m_db), u"Crosses"_s}, {new ListPage(m_db, ListPage::Traits), u"Traits"_s},
             {new ListPage(m_db, ListPage::Locations), u"Locations"_s}, {new SeedPage(m_db), u"Seed Inventory"_s},
             {new MarkersPage(m_db), u"Marker Data"_s}, {new ListPage(m_db, ListPage::Markers), u"Marker List"_s},
@@ -257,8 +259,8 @@ void MainWindow::buildPages()
             charts->useSubset();
         });
         // The other tab with a list of trials shows the new subset, too.
-        connect(search, &SearchPage::analysisRequested, this, [this, charts] { m_stale.insert(charts); });
-        connect(search, &SearchPage::chartsRequested, this, [this, analysis] { m_stale.insert(analysis); });
+        connect(search, &SearchPage::analysisRequested, this, [this, charts, r] { m_stale += {charts, r}; });
+        connect(search, &SearchPage::chartsRequested, this, [this, analysis, r] { m_stale += {analysis, r}; });
     }
     const QString path = m_db.path();
     m_path->setText(path.toHtmlEscaped());

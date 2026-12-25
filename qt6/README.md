@@ -47,7 +47,7 @@ The app remembers the order and opens the first tab at the start.
    Red cells are outside the trait's valid range. Right-click a value to mark it as an outlier.
 6. **Analysis & Selection**: select one or more trials to get adjusted means, statistics and a
    selection index. Select the best lines, then *Advance* them or start the *New Trial*.
-7. **Charts**: box plots, histograms, scatter plots, ranked means and trait correlations.
+7. **Charts**: box plots, histograms, scatter plots, ranked means and trait correlations. **R** runs your own analyses.
 8. **Seed Inventory**: record lots, and every gram taken out or put in.
 9. **Markers**: import KASP plates and view lines × markers, colored by favorable allele.
 10. **Traits**, **Locations**, **Marker List**: definitions used everywhere else.
@@ -142,15 +142,53 @@ ORDER BY mean_yield DESC;
 
 Use `current_observations`, which has the latest value of each plot and trait, rather than `observations`.
 
+## Analysis of variance and field correction
+
+Two choices above the line means apply to all results of the **Analysis & Selection** tab, and are remembered:
+
+- *Model*. *From the trial design* uses lines and reps for an RCBD, lines only for a CRD, and lines, reps and blocks
+  for other or unknown designs. The design is part of the trial's details. You can also choose the model yourself.
+- *Field correction*. *Ranges and passes* corrects each plot for its row and column. *Ranges, passes and trend* also
+  removes a smooth trend over the field. They need the range and pass of the plots.
+
+*Efficiency* in the trait statistics tells whether the correction is worth it: 150% is as good as 1.5 times the reps,
+and below 100% it does not help.
+
+The tabs below the means show, for one trait:
+
+- *ANOVA*: the table for the chosen model. For several trials it has trials, reps in trials, lines and line × trial.
+- *Field Map* (one trial): residuals, field effects that were removed, or observed values. Plots more than 3.5
+  standard deviations from what the model expects have a bold border, and the ANOVA tab lists them, so you can check them.
+
+## R
+
+The **R** tab runs scripts on the selected trials in your own [R](https://cran.r-project.org). Choose trials, a script
+and a trait, then *Run in R*. Text, plots and the table named `result` appear below the script.
+
+- Ready-made scripts: ANOVA with checks of the assumptions and Tukey groups, BLUPs and heritability, field trend with
+  maps, stability over trials (Finlay-Wilkinson), GGE biplot, trait correlations and principal components. They need
+  only `mgcv` (part of R) and `ggplot2`. Two more need the packages `lme4` and `SpATS`, which you install in R.
+- Change a script as you like and keep it with *Save As*. The blank script explains the data: `plots` has one row per
+  plot with a column for each trait; `trait` is the chosen one. Outliers are left out.
+- *Open in RStudio* saves the data and the script as an R project in a new folder.
+- R gets a copy of the data, so a script cannot change the database through WheatDB. Scripts are ordinary R programs with access
+  to your files, so only run scripts you trust.
+
 ## How the analysis works
 
-- One trial: least squares with lines and blocks (rep × block) as fixed effects. Means are adjusted
-  for blocks. LSD uses the average replication, so it is approximate for unbalanced trials.
-- Several trials: the adjusted means of each trial are fitted with lines and trials as fixed
-  effects. Error is the line × trial interaction.
+- One trial: least squares with lines, and the reps or blocks of the model, as fixed effects. Means are adjusted for
+  blocks. LSD uses the average replication, so it is approximate for unbalanced trials.
+- In the ANOVA, reps and blocks come before lines (type I sums of squares), so lines are adjusted for blocks.
+- Field correction is a linear mixed model: lines and blocks are fixed, ranges, passes and the smooth trend
+  (P-splines) are random, with variances from REML. LSD uses the average standard error of a difference and
+  approximate degrees of freedom. It needs 3 ranges and 3 passes, and 5 of each for a trend.
+- Several trials: the adjusted means of each trial are fitted with lines and trials as fixed effects. Error is the
+  line × trial interaction. The ANOVA table uses the plots instead, without field correction, and tests lines against
+  line × trial.
+- A split-plot is analysed as if it had one factor. Use R for the full model.
 - Heritability is 1 - 1/F on a line-mean basis, for the selected trials only.
 - Selection index: sum of index weight × standardized mean. Lines missing a weighted trait get none.
-- There is no spatial, mixed-model or genomic analysis. Export the data to R for those.
+- The results were compared with `lm` and `mgcv` in R. There is no genomic analysis.
 
 ## Rules for importing
 

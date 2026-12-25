@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(WheatDB VERSION 0.1.3 LANGUAGES CXX)
+project(WheatDB VERSION 0.1.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,13 +16,16 @@ qt_standard_project_setup()
 # Everything except the GUI, shared by the application and the tests.
 qt_add_library(wheatcore STATIC
     src/database.cpp src/database.h
+    src/analysis.cpp
     src/breeding.cpp
     src/chartdata.cpp src/chartdata.h
     src/design.cpp src/design.h
+    src/fieldmodel.cpp src/fieldmodel.h
     src/filter.cpp src/filter.h
     src/labels.cpp src/labels.h
     src/manualsql.cpp
     src/pedigree.cpp src/pedigree.h
+    src/rrunner.cpp src/rrunner.h
     src/search.cpp src/search.h
     src/settings.cpp src/settings.h
     src/sql.cpp src/sql.h
@@ -48,6 +51,9 @@ qt_add_resources(wheatcore "assets" PREFIX "/" FILES schema.sql)
 qt_add_resources(wheatcore "migrations" PREFIX "/" FILES migrations/001.sql migrations/002.sql migrations/003.sql
     migrations/004.sql)
 
+file(GLOB R_SCRIPTS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS r/*.R)
+qt_add_resources(wheatcore "scripts" PREFIX "/" FILES ${R_SCRIPTS})
+
 qt_add_executable(WheatDB
     src/main.cpp
     src/chartspage.cpp src/chartspage.h
@@ -60,6 +66,7 @@ qt_add_executable(WheatDB
     src/pages.cpp src/pages.h
     src/pedigreepage.cpp src/pedigreepage.h
     src/fieldmap.cpp src/fieldmap.h
+    src/rpage.cpp src/rpage.h
     src/searchpage.cpp src/searchpage.h
     src/sqlpage.cpp src/sqlpage.h
     src/trialchooser.cpp src/trialchooser.h
