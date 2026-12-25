@@ -1,4 +1,5 @@
 #include "database.h"
+#include "settings.h"
 #include "filter.h"
 #include "labels.h"
 #include "trialimport.h"
@@ -1040,6 +1041,17 @@ private slots:
         QCOMPARE(matchAllele(u"T/C"_s, u"T"_s), MarkerMatch::Mixed);
         QCOMPARE(matchAllele(u"-"_s, u"+"_s), MarkerMatch::Unfavorable);
         QCOMPARE(matchAllele(u"T"_s, {}), MarkerMatch::Unknown);
+    }
+
+    void savedOrder()
+    {
+        const auto order = [](const QString &standard, const QString &saved) {
+            return inSavedOrder(standard.split(u' '), saved.split(u' ', Qt::SkipEmptyParts)).join(u' ');
+        };
+        QCOMPARE(order(u"a b c"_s, {}), u"a b c"_s);
+        QCOMPARE(order(u"a b c"_s, u"c a b"_s), u"c a b"_s);
+        QCOMPARE(order(u"a b new c"_s, u"c b a"_s), u"c b new a"_s);
+        QCOMPARE(order(u"new a b"_s, u"b gone a b"_s), u"new b a"_s);
     }
 
     void searching()

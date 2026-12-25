@@ -23,6 +23,20 @@ void rememberDatabase(const QString &path)
     appSettings().setValue(u"recentDatabases"_s, recent.first(std::min<qsizetype>(8, recent.size())));
 }
 
+QStringList inSavedOrder(const QStringList &standard, const QStringList &saved)
+{
+    QStringList order;
+    for (const QString &item : saved) {
+        if (standard.contains(item) && !order.contains(item))
+            order << item;
+    }
+    for (qsizetype i = 0; i < standard.size(); ++i) {
+        if (!order.contains(standard[i]))
+            order.insert(i == 0 ? 0 : order.indexOf(standard[i - 1]) + 1, standard[i]);
+    }
+    return order;
+}
+
 QJsonObject savedChoices(const QString &group)
 {
     return QJsonDocument::fromJson(appSettings().value(u"choices/"_s + group).toString().toUtf8()).object();

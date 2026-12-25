@@ -26,6 +26,11 @@ with *Save As* rather than in Finder while the app is open.
   outliers and values outside the valid range. Choices are remembered.
 - **Sort**: click a column header.
 
+## Tabs
+
+Drag a tab to move it, or use *View > Arrange Tabs* (also by right-clicking a tab), which can restore the standard order.
+The app remembers the order and opens the first tab at the start.
+
 ## Breeding cycle in the app
 
 1. **Germplasm**: add parents with *Add Line*. Mark cultivars used as checks with stage *Variety*.

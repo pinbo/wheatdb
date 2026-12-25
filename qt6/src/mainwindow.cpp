@@ -8,14 +8,17 @@
 #include "trialpages.h"
 #include "widgets.h"
 
+#include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QVBoxLayout>
 
@@ -24,6 +27,8 @@ using namespace Qt::StringLiterals;
 namespace {
 
 const QString fileFilter = u"WheatDB Database (*.sqlite *.db);;All Files (*)"_s;
+
+const QString tabOrderKey = u"tabOrder"_s;
 
 QString withSuffix(const QString &path)
 {
@@ -47,6 +52,14 @@ MainWindow::MainWindow(Database &db, QWidget *parent) : QMainWindow(parent), m_d
     layout->addLayout(top);
     m_tabs = new QTabWidget;
     m_tabs->setUsesScrollButtons(true);
+    m_tabs->setMovable(true);
+    connect(m_tabs->tabBar(), &QTabBar::tabMoved, this, &MainWindow::saveTabOrder);
+    m_tabs->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_tabs->tabBar(), &QWidget::customContextMenuRequested, this, [this](const QPoint &position) {
+        QMenu menu;
+        menu.addAction(u"Arrange Tabs..."_s, this, &MainWindow::arrangeTabs);
+        menu.exec(m_tabs->tabBar()->mapToGlobal(position));
+    });
     layout->addWidget(m_tabs);
     connect(m_tabs, &QTabWidget::currentChanged, this, &MainWindow::refreshCurrent);
 
@@ -101,11 +114,85 @@ void MainWindow::createMenus()
         for (DataTable *table : currentTables())
             table->clearFilters();
     });
+    view->addSeparator();
+    view->addAction(u"Arrange Tabs..."_s, this, &MainWindow::arrangeTabs);
 }
 
 QList<DataTable *> MainWindow::currentTables() const
 {
     return m_tabs->currentWidget()->findChildren<DataTable *>();
+}
+
+QStringList MainWindow::tabNames() const
+{
+    QStringList names;
+    for (int i = 0; i < m_tabs->count(); ++i)
+        names << m_tabs->tabText(i).replace("&&"_L1, "&"_L1);
+    return names;
+}
+
+void MainWindow::orderTabs(const QStringList &names)
+{
+    for (int i = 0; i < names.size(); ++i) {
+        if (const int from = int(tabNames().indexOf(names[i])); from >= 0 && from != i)
+            m_tabs->tabBar()->moveTab(from, i);
+    }
+}
+
+void MainWindow::saveTabOrder()
+{
+    if (tabNames() == m_standardOrder)
+        appSettings().remove(tabOrderKey);
+    else
+        appSettings().setValue(tabOrderKey, tabNames());
+}
+
+void MainWindow::arrangeTabs()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(u"Arrange Tabs"_s);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel(u"Drag the names, or use the buttons:"_s));
+    auto *list = new QListWidget;
+    list->addItems(tabNames());
+    list->setDragDropMode(QAbstractItemView::InternalMove);
+    list->setCurrentRow(m_tabs->currentIndex());
+    list->setMinimumSize(300, list->sizeHintForRow(0) * (list->count() + 1));
+    const auto move = [list](int step) {
+        const int row = list->currentRow(), to = row + step;
+        if (row < 0 || to < 0 || to >= list->count())
+            return;
+        list->insertItem(to, list->takeItem(row));
+        list->setCurrentRow(to);
+    };
+    auto *middle = new QHBoxLayout;
+    middle->addWidget(list, 1);
+    auto *side = new QVBoxLayout;
+    const auto button = [&](const QString &text, const std::function<void()> &action) {
+        auto *b = new QPushButton(text);
+        b->setAutoDefault(false);
+        connect(b, &QPushButton::clicked, &dialog, action);
+        side->addWidget(b);
+    };
+    button(u"Move Up"_s, [&] { move(-1); });
+    button(u"Move Down"_s, [&] { move(1); });
+    button(u"Standard Order"_s, [&] {
+        list->clear();
+        list->addItems(m_standardOrder);
+    });
+    side->addStretch();
+    middle->addLayout(side);
+    layout->addLayout(middle);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    QStringList names;
+    for (int i = 0; i < list->count(); ++i)
+        names << list->item(i)->text();
+    orderTabs(names);
 }
 
 void MainWindow::buildPages()
@@ -127,14 +214,12 @@ void MainWindow::buildPages()
         m_germplasm = germplasm;
         m_trials = trials;
         const QList<std::pair<Page *, QString>> pages{
-            {germplasm, u"Germplasm"_s}, {pedigree, u"Pedigree"_s}, {new CrossesPage(m_db), u"Crosses"_s},
-            {trials, u"Trials && Plots"_s}, {search, u"Search"_s},
-            {analysis, u"Analysis && Selection"_s}, {charts, u"Charts"_s},
-            {new SeedPage(m_db), u"Seed Inventory"_s}, {new MarkersPage(m_db), u"Marker Data"_s},
-            {new ListPage(m_db, ListPage::Markers), u"Marker List"_s},
-            {new ListPage(m_db, ListPage::Traits), u"Traits"_s},
-            {new ListPage(m_db, ListPage::Locations), u"Locations"_s}, {new HistoryPage(m_db), u"History"_s},
-            {new SqlPage(m_db), u"SQL"_s}};
+            {search, u"Search"_s}, {trials, u"Trials && Plots"_s}, {analysis, u"Analysis && Selection"_s},
+            {charts, u"Charts"_s}, {germplasm, u"Germplasm"_s}, {pedigree, u"Pedigree"_s},
+            {new CrossesPage(m_db), u"Crosses"_s}, {new ListPage(m_db, ListPage::Traits), u"Traits"_s},
+            {new ListPage(m_db, ListPage::Locations), u"Locations"_s}, {new SeedPage(m_db), u"Seed Inventory"_s},
+            {new MarkersPage(m_db), u"Marker Data"_s}, {new ListPage(m_db, ListPage::Markers), u"Marker List"_s},
+            {new HistoryPage(m_db), u"History"_s}, {new SqlPage(m_db), u"SQL"_s}};
         for (const auto &[page, title] : pages) {
             m_tabs->addTab(page, title);
             m_stale.insert(page);
@@ -147,6 +232,9 @@ void MainWindow::buildPages()
                 refreshCurrent();
             });
         }
+        m_standardOrder = tabNames();
+        orderTabs(inSavedOrder(m_standardOrder, appSettings().value(tabOrderKey).toStringList()));
+        m_tabs->setCurrentIndex(0);
         const auto newTrial = [this, trials](const QList<qint64> &ids) {
             m_tabs->setCurrentWidget(trials);
             trials->newTrial(ids);

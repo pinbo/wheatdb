@@ -25,6 +25,10 @@ private:
     void buildPages();
     void refreshCurrent();
     QList<DataTable *> currentTables() const;
+    QStringList tabNames() const; // in the order shown
+    void orderTabs(const QStringList &names);
+    void saveTabOrder();
+    void arrangeTabs();
 
     void newDatabase();
     void openDatabase();
@@ -37,6 +41,7 @@ private:
     QLabel *m_path;
     QMenu *m_recent;
     QTabWidget *m_tabs;
+    QStringList m_standardOrder;
     GermplasmPage *m_germplasm = nullptr;
     TrialsPage *m_trials = nullptr;
     QSet<Page *> m_stale; // pages to reload when they are next shown
