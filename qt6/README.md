@@ -33,7 +33,9 @@ The app remembers the order and opens the first tab at the start.
 
 ## Breeding cycle in the app
 
-1. **Germplasm**: add parents with *Add Line*. Mark cultivars used as checks with stage *Variety*.
+1. **Germplasm**: add parents with *Add Line*. Mark cultivars used as checks with stage *Variety*. The *Trials* and *Traits*
+   columns show where each line was tested and what was measured; filter them to find, for example, all lines in
+   one trial. Select lines to see their mean for every trial and trait below the list.
 2. **Crosses**: *Record Cross* creates the F1 and its pedigree.
 3. **Germplasm**: select lines and click *Pedigree Tree* to see how they are related. Select the F1 (or any lines) and use *Derive Lines* to make selections. They keep
    the pedigree and move one generation on.

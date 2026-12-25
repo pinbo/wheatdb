@@ -1054,6 +1054,57 @@ private slots:
         QCOMPARE(order(u"new a b"_s, u"b gone a b"_s), u"new b a"_s);
     }
 
+    void trialsOfLines()
+    {
+        QTemporaryDir dir;
+        Database db(dir.filePath(u"a.sqlite"_s));
+        TrialInfo one = trial(), two = trial();
+        two.code = u"T2"_s;
+        two.harvestYear = one.harvestYear + 1;
+        db.importFieldBook(csv("plot_barcode,designation,rep,range_row,pass_col,GY_BUAC,HT_CM\nA1,L1,1,1,1,80,90\n"
+                               "A2,L2,1,1,2,100,\nA3,L1,2,2,1,91,95\n"), one);
+        db.importFieldBook(csv("plot_barcode,designation,rep,range_row,pass_col,HT_CM\nB1,L1,1,1,1,70\nB2,L3,1,1,2,\n"), two);
+        db.save(u"germplasm"_s, 0, {{u"designation"_s, u"L4"_s}});
+        const auto id = [&](const QString &name) { return db.germplasmId(name); };
+        const auto use = db.lineUse();
+        QCOMPARE(use[id(u"L1"_s)].trials, u"T2, "_s + one.code);
+        QCOMPARE(use[id(u"L1"_s)].traits, u"GY_BUAC, HT_CM"_s);
+        QCOMPARE(use[id(u"L2"_s)].traits, u"GY_BUAC"_s);
+        QVERIFY(use[id(u"L3"_s)].trials == "T2"_L1 && use[id(u"L3"_s)].traits.isEmpty()); // planted, without data
+        QVERIFY(!use.contains(id(u"L4"_s)));
+
+        const auto text = [&](const QStringList &names) {
+            QList<qint64> ids;
+            for (const QString &name : names)
+                ids << id(name);
+            const auto found = db.lineTrials(ids);
+            QStringList lines;
+            for (const Trait &t : found.traits)
+                lines << t.code;
+            lines.sort();
+            for (const QVariantList &row : found.rows) {
+                QStringList cells{row[1].toString(), row[3].toString(), row[5].toString()};
+                for (const QString &code : {u"GY_BUAC"_s, u"HT_CM"_s}) {
+                    for (qsizetype i = 0; i < found.traits.size(); ++i) {
+                        if (found.traits[i].code == code)
+                            cells << row[6 + i].toString();
+                    }
+                }
+                lines << cells.join(u'/');
+            }
+            return lines.join(u' ');
+        };
+        const QString first = one.code;
+        QCOMPARE(text({u"L1"_s}), u"GY_BUAC HT_CM L1/T2/1//70 L1/%1/2/85.5/92.5"_s.arg(first));
+        QCOMPARE(text({u"L3"_s, u"L2"_s}), u"GY_BUAC L2/%1/1/100 L3/T2/1/"_s.arg(first));
+        QCOMPARE(text({u"L4"_s}), QString());
+        QCOMPARE(text({}), QString());
+        const qint64 plot = value(db.path(), u"SELECT plot_id FROM plots WHERE plot_barcode = 'A3'"_s).toLongLong();
+        const qint64 trait = value(db.path(), u"SELECT trait_id FROM traits WHERE trait_code = 'GY_BUAC'"_s).toLongLong();
+        db.setOutlier(plot, trait, true);
+        QCOMPARE(text({u"L1"_s}), u"GY_BUAC HT_CM L1/T2/1//70 L1/%1/2/80/92.5"_s.arg(first));
+    }
+
     void searching()
     {
         QTemporaryDir dir;

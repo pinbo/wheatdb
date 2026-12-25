@@ -180,6 +180,18 @@ public:
     // Everything about one line.
     Rows progeny(qint64 germplasmId);
     Rows performance(qint64 germplasmId);
+    struct LineUse {
+        QString trials, traits; // codes, with commas between
+    };
+    QHash<qint64, LineUse> lineUse(); // of all lines that were in a trial
+    // One row for each line and trial: trial id, designation, year, trial, location, plots, then the mean of each
+    // trait without outliers.
+    struct LineTrials {
+        QList<Trait> traits;
+        Rows rows;
+        qint64 lines = 0, trials = 0, plots = 0;
+    };
+    LineTrials lineTrials(const QList<qint64> &germplasmIds);
     Rows genotypes(qint64 germplasmId);
     Rows seedOf(qint64 germplasmId);
     Rows seedTransactions(qint64 seedLotId);

@@ -1,6 +1,7 @@
 // Editing, lists, trials and analysis. Opening, upgrading and importing are in database.cpp.
 #include "database.h"
 
+#include <QJsonArray>
 #include <QDate>
 #include <QMap>
 #include <QRegularExpression>
@@ -291,6 +292,81 @@ Rows Database::performance(qint64 id)
         GROUP BY t.trial_id, tr.trait_id
         ORDER BY t.harvest_year DESC, t.trial_code, tr.trait_name
     )"_s, {id});
+}
+
+QHash<qint64, Database::LineUse> Database::lineUse()
+{
+    QHash<qint64, LineUse> use;
+    const auto collect = [&](const QString &sql, QString LineUse::*text) {
+        each(sql, {}, [&](const QVariantList &r) {
+            QString &list = use[r[0].toLongLong()].*text;
+            if (!list.isEmpty())
+                list += u", "_s;
+            list += r[1].toString();
+        });
+    };
+    collect(u"SELECT x.germplasm_id, t.trial_code FROM (SELECT DISTINCT germplasm_id, trial_id FROM plots) x "
+             "JOIN trials t ON t.trial_id = x.trial_id ORDER BY t.harvest_year DESC, t.trial_code"_s, &LineUse::trials);
+    collect(u"SELECT x.germplasm_id, t.trait_code FROM (SELECT DISTINCT p.germplasm_id, o.trait_id FROM plots p "
+             "CROSS JOIN observations o ON o.plot_id = p.plot_id) x "
+             "JOIN traits t ON t.trait_id = x.trait_id ORDER BY t.trait_code"_s, &LineUse::traits);
+    return use;
+}
+
+Database::LineTrials Database::lineTrials(const QList<qint64> &ids)
+{
+    LineTrials result;
+    QJsonArray array;
+    for (qint64 id : ids)
+        array << id;
+    const QString chosen = QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact));
+    QHash<std::pair<qint64, qint64>, qsizetype> rowOfPair; // by line and trial
+    QSet<qint64> lines, trials;
+    each(uR"(
+        SELECT g.germplasm_id, t.trial_id, g.designation, t.harvest_year, t.trial_code, l.location_name, COUNT(*)
+        FROM json_each(?) j
+        CROSS JOIN germplasm g ON g.germplasm_id = j.value
+        CROSS JOIN plots p ON p.germplasm_id = g.germplasm_id
+        CROSS JOIN trials t ON t.trial_id = p.trial_id
+        LEFT JOIN locations l ON l.location_id = t.location_id
+        GROUP BY g.germplasm_id, t.trial_id
+        ORDER BY g.designation, t.harvest_year DESC, t.trial_code
+    )"_s, {chosen}, [&](const QVariantList &r) {
+        rowOfPair.insert({r[0].toLongLong(), r[1].toLongLong()}, result.rows.size());
+        lines.insert(r[0].toLongLong());
+        trials.insert(r[1].toLongLong());
+        result.plots += r[6].toLongLong();
+        result.rows << r.sliced(1);
+    });
+    result.lines = lines.size();
+    result.trials = trials.size();
+
+    const Rows values = select(uR"(
+        SELECT p.germplasm_id, p.trial_id, o.trait_id, AVG(o.value_numeric), GROUP_CONCAT(DISTINCT o.value_text)
+        FROM json_each(?) j
+        CROSS JOIN plots p ON p.germplasm_id = j.value
+        CROSS JOIN observations o ON o.plot_id = p.plot_id
+        WHERE o.is_outlier = 0 AND o.observation_id = (SELECT MAX(x.observation_id) FROM observations x
+                                                       WHERE x.plot_id = o.plot_id AND x.trait_id = o.trait_id)
+        GROUP BY p.germplasm_id, p.trial_id, o.trait_id
+    )"_s, {chosen});
+    QSet<qint64> used;
+    for (const QVariantList &v : values)
+        used.insert(v[2].toLongLong());
+    QHash<qint64, qsizetype> column;
+    for (const Trait &t : traits()) {
+        if (used.contains(t.id)) {
+            column.insert(t.id, 6 + result.traits.size());
+            result.traits << t;
+        }
+    }
+    for (QVariantList &row : result.rows)
+        row.resize(6 + result.traits.size());
+    for (const QVariantList &v : values) {
+        result.rows[rowOfPair[{v[0].toLongLong(), v[1].toLongLong()}]][column[v[2].toLongLong()]] =
+            v[3].isNull() ? v[4] : QVariant(QString::number(v[3].toDouble(), 'g', 6).toDouble());
+    }
+    return result;
 }
 
 Rows Database::genotypes(qint64 id)

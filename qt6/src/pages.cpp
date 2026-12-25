@@ -4,6 +4,9 @@
 #include "dialogs.h"
 #include "widgets.h"
 
+#include <QTimer>
+#include <QSplitter>
+#include <QLocale>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDate>
@@ -88,9 +91,9 @@ GermplasmPage::GermplasmPage(Database &db) : Page(db)
     filters->addWidget(m_stage);
     filters->addWidget(m_status);
     filters->addWidget(countLabel(m_table));
-    connect(m_search, &QLineEdit::textChanged, this, &GermplasmPage::refresh);
-    connect(m_stage, &QComboBox::currentIndexChanged, this, &GermplasmPage::refresh);
-    connect(m_status, &QComboBox::currentIndexChanged, this, &GermplasmPage::refresh);
+    connect(m_search, &QLineEdit::textChanged, this, &GermplasmPage::listLines);
+    connect(m_stage, &QComboBox::currentIndexChanged, this, &GermplasmPage::listLines);
+    connect(m_status, &QComboBox::currentIndexChanged, this, &GermplasmPage::listLines);
 
     connect(m_table, &QTableWidget::cellDoubleClicked, this, [this](int row) { showDetails(m_table->rowId(row)); });
 
@@ -129,18 +132,76 @@ GermplasmPage::GermplasmPage(Database &db) : Page(db)
     });
     addButton(actions, u"Export CSV..."_s, [this] { m_table->exportCsv(u"germplasm.csv"_s); });
 
+    m_trialsLabel = new QLabel;
+    m_trials = new DataTable(u"line_trials"_s);
+    auto *below = new QWidget;
+    auto *belowLayout = new QVBoxLayout(below);
+    belowLayout->setContentsMargins(0, 0, 0, 0);
+    auto *belowTop = new QHBoxLayout;
+    belowTop->addWidget(m_trialsLabel, 1);
+    addButton(belowTop, u"Export Trial Data..."_s, [this] { m_trials->exportCsv(u"line_trials.csv"_s); });
+    belowLayout->addLayout(belowTop);
+    belowLayout->addWidget(m_trials);
+    auto *delay = new QTimer(this); // reads once while rows are being selected
+    delay->setSingleShot(true);
+    delay->setInterval(100);
+    connect(delay, &QTimer::timeout, this, &GermplasmPage::showTrials);
+    connect(m_table, &QTableWidget::itemSelectionChanged, delay, qOverload<>(&QTimer::start));
+    connect(m_table, &DataTable::filtered, delay, qOverload<>(&QTimer::start));
+
+    auto *splitter = new QSplitter(Qt::Vertical);
+    splitter->addWidget(m_table);
+    splitter->addWidget(below);
+    splitter->setStretchFactor(0, 1);
+    splitter->setSizes({430, 220});
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(filters);
-    layout->addWidget(m_table);
+    layout->addWidget(splitter, 1);
     layout->addLayout(actions);
 }
 
 void GermplasmPage::refresh()
 {
+    attempt(this, u"Database Error"_s, [this] { m_use = m_db.lineUse(); });
+    listLines();
+}
+
+void GermplasmPage::showTrials()
+{
+    const QList<qint64> ids = m_table->selectedIds();
+    attempt(this, u"Database Error"_s, [&] {
+        const Database::LineTrials found = m_db.lineTrials(ids);
+        QStringList headers{u"Designation"_s, u"Year"_s, u"Trial"_s, u"Location"_s, u"Plots"_s};
+        for (const Trait &t : found.traits)
+            headers << (t.unit.isEmpty() ? t.code : u"%1 (%2)"_s.arg(t.code, t.unit));
+        m_trials->setSource(headers, [rows = found.rows](const RowSink &sink) {
+            for (const QVariantList &row : rows)
+                sink(row);
+        });
+        const auto amount = [](qint64 n, const QString &what) {
+            return QLocale(QLocale::English).toString(n) + u' ' + what + (n == 1 ? QString() : u"s"_s);
+        };
+        if (ids.isEmpty())
+            m_trialsLabel->setText(u"Select one or more lines to see their trials and trait data here."_s);
+        else if (found.rows.isEmpty())
+            m_trialsLabel->setText(ids.size() == 1 ? u"This line has not been in a trial."_s
+                                                   : u"These lines have not been in a trial."_s);
+        else
+            m_trialsLabel->setText(u"%1 in %2, %3%4. Trait values are means without outliers."_s
+                                       .arg(amount(found.lines, u"line"_s), amount(found.trials, u"trial"_s),
+                                            amount(found.plots, u"plot"_s),
+                                            found.lines == ids.size() ? QString() : u"; %1 not in any trial"_s
+                                                .arg(amount(ids.size() - found.lines, u"line"_s))));
+    });
+}
+
+void GermplasmPage::listLines()
+{
     attempt(this, u"Database Error"_s, [this] {
-        QStringList headers{u"Designation"_s, u"Type"_s, u"Gen"_s, u"Stage"_s, u"Status"_s, u"Female Parent"_s,
+        QStringList headers{u"Designation"_s, u"Type"_s, u"Gen"_s, u"Stage"_s, u"Status"_s, u"Trials"_s, u"Traits"_s,
+                            u"Female Parent"_s,
                             u"Male Parent"_s, u"Pedigree"_s, u"Market Class"_s, u"Accession/PI"_s, u"Notes"_s};
-        const qsizetype always = headers.size() + 1; // and the id
+        const qsizetype own = 6, always = headers.size() - 1; // with the id, before and after trials and traits
         const QStringList optional{u"Species"_s, u"Synonyms"_s, u"Population"_s, u"Organization"_s,
                                    u"Variety"_s, u"Country"_s};
         const auto lines = [this, search = m_search->text(), stage = m_stage->currentData().toString(),
@@ -173,9 +234,11 @@ void GermplasmPage::refresh()
                 headers << optional[i];
             }
         }
-        m_table->setSource(headers + extraNames, [=](const RowSink &sink) {
+        m_table->setSource(headers + extraNames, [=, this](const RowSink &sink) {
             lines([&](const QVariantList &line) {
-                QVariantList row = line.first(always);
+                const Database::LineUse use = m_use.value(line[0].toLongLong());
+                QVariantList row = line.first(own);
+                row << use.trials << use.traits << line.sliced(own, always - own);
                 for (qsizetype column : filled)
                     row << line[column];
                 if (!extraNames.isEmpty()) {

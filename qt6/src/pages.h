@@ -53,11 +53,16 @@ private:
     void showDetails(qint64 id);
     void setStage();
     void derive();
+    void listLines();
+    void showTrials(); // of the selected lines
 
     QLineEdit *m_search;
     QComboBox *m_stage;
     QComboBox *m_status;
     DataTable *m_table;
+    QLabel *m_trialsLabel;
+    DataTable *m_trials;
+    QHash<qint64, Database::LineUse> m_use;
 };
 
 class CrossesPage : public Page {
