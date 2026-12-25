@@ -1,0 +1,214 @@
+#include "mainwindow.h"
+
+#include "chartspage.h"
+#include "pedigreepage.h"
+#include "settings.h"
+#include "sqlpage.h"
+#include "trialpages.h"
+#include "widgets.h"
+
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QMenu>
+#include <QMenuBar>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QTabWidget>
+#include <QVBoxLayout>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+const QString fileFilter = u"WheatDB Database (*.sqlite *.db);;All Files (*)"_s;
+
+QString withSuffix(const QString &path)
+{
+    return QFileInfo(path).suffix().isEmpty() ? path + u".sqlite"_s : path;
+}
+
+} // namespace
+
+MainWindow::MainWindow(Database &db, QWidget *parent) : QMainWindow(parent), m_db(db)
+{
+    resize(1320, 820);
+    auto *central = new QWidget;
+    setCentralWidget(central);
+    auto *layout = new QVBoxLayout(central);
+    auto *top = new QHBoxLayout;
+    m_path = new QLabel;
+    m_path->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto *databaseButton = new QPushButton(u"Database"_s);
+    top->addWidget(databaseButton);
+    top->addWidget(m_path, 1);
+    layout->addLayout(top);
+    m_tabs = new QTabWidget;
+    m_tabs->setUsesScrollButtons(true);
+    layout->addWidget(m_tabs);
+    connect(m_tabs, &QTabWidget::currentChanged, this, &MainWindow::refreshCurrent);
+
+    createMenus();
+    databaseButton->setMenu(menuBar()->actions().constFirst()->menu());
+    buildPages();
+}
+
+void MainWindow::createMenus()
+{
+    QMenu *file = menuBar()->addMenu(u"File"_s);
+    file->addAction(u"New Database..."_s, QKeySequence::New, this, &MainWindow::newDatabase);
+    file->addAction(u"Open Database..."_s, QKeySequence::Open, this, &MainWindow::openDatabase);
+    m_recent = file->addMenu(u"Open Recent"_s);
+    connect(m_recent, &QMenu::aboutToShow, this, [this] {
+        m_recent->clear();
+        for (const QString &path : recentDatabases()) {
+            QAction *action = m_recent->addAction(path, this, [this, path] {
+                switchDatabase([&] { m_db.openExisting(path); });
+            });
+            action->setEnabled(path != m_db.path() && QFileInfo::exists(path));
+        }
+    });
+    file->addSeparator();
+    QMenu *import = file->addMenu(u"Import"_s);
+    import->addAction(u"1. Trials..."_s, this, [this] {
+        m_tabs->setCurrentWidget(m_trials);
+        m_trials->importTrial(false);
+    });
+    import->addAction(u"2. Accessions..."_s, this, [this] {
+        m_tabs->setCurrentWidget(m_germplasm);
+        m_germplasm->importAccessions();
+    });
+    import->addAction(u"3. Phenotypes..."_s, this, [this] {
+        m_tabs->setCurrentWidget(m_trials);
+        m_trials->importPhenotypes();
+    });
+    file->addSeparator();
+    file->addAction(u"Save As..."_s, QKeySequence::SaveAs, this, &MainWindow::saveAs);
+    file->addAction(u"Back Up Now"_s, this, &MainWindow::backup);
+
+    QMenu *view = menuBar()->addMenu(u"View"_s);
+    view->addAction(u"Color All Number Columns"_s, this, [this] {
+        for (DataTable *table : currentTables())
+            table->colorAllNumbers(true);
+    });
+    view->addAction(u"Remove Color Scales"_s, this, [this] {
+        for (DataTable *table : currentTables())
+            table->colorAllNumbers(false);
+    });
+    view->addAction(u"Clear Column Filters"_s, this, [this] {
+        for (DataTable *table : currentTables())
+            table->clearFilters();
+    });
+}
+
+QList<DataTable *> MainWindow::currentTables() const
+{
+    return m_tabs->currentWidget()->findChildren<DataTable *>();
+}
+
+void MainWindow::buildPages()
+{
+    {
+        const QSignalBlocker blocker(m_tabs);
+        m_stale.clear();
+        while (m_tabs->count() > 0) {
+            QWidget *page = m_tabs->widget(0);
+            m_tabs->removeTab(0);
+            page->deleteLater();
+        }
+        auto *germplasm = new GermplasmPage(m_db);
+        auto *pedigree = new PedigreePage(m_db);
+        auto *trials = new TrialsPage(m_db);
+        auto *analysis = new AnalysisPage(m_db);
+        m_germplasm = germplasm;
+        m_trials = trials;
+        const QList<std::pair<Page *, QString>> pages{
+            {germplasm, u"Germplasm"_s}, {pedigree, u"Pedigree"_s}, {new CrossesPage(m_db), u"Crosses"_s},
+            {trials, u"Trials && Plots"_s}, {analysis, u"Analysis && Selection"_s}, {new ChartsPage(m_db), u"Charts"_s},
+            {new SeedPage(m_db), u"Seed Inventory"_s}, {new MarkersPage(m_db), u"Marker Data"_s},
+            {new ListPage(m_db, ListPage::Markers), u"Marker List"_s},
+            {new ListPage(m_db, ListPage::Traits), u"Traits"_s},
+            {new ListPage(m_db, ListPage::Locations), u"Locations"_s}, {new HistoryPage(m_db), u"History"_s},
+            {new SqlPage(m_db), u"SQL"_s}};
+        for (const auto &[page, title] : pages) {
+            m_tabs->addTab(page, title);
+            m_stale.insert(page);
+            connect(page, &Page::changed, this, [this, page, trials] {
+                for (int i = 0; i < m_tabs->count(); ++i)
+                    m_stale.insert(static_cast<Page *>(m_tabs->widget(i)));
+                // The trials page updates itself, so that a cell being edited is not replaced.
+                if (page == trials)
+                    m_stale.remove(page);
+                refreshCurrent();
+            });
+        }
+        const auto newTrial = [this, trials](const QList<qint64> &ids) {
+            m_tabs->setCurrentWidget(trials);
+            trials->newTrial(ids);
+        };
+        connect(germplasm, &GermplasmPage::newTrialRequested, this, newTrial);
+        connect(analysis, &AnalysisPage::newTrialRequested, this, newTrial);
+        connect(germplasm, &GermplasmPage::pedigreeRequested, this, [this, pedigree](const QList<qint64> &ids) {
+            m_tabs->setCurrentWidget(pedigree);
+            pedigree->showLines(ids);
+        });
+    }
+    const QString path = m_db.path();
+    m_path->setText(path.toHtmlEscaped());
+    setWindowTitle(u"%1 — WheatDB"_s.arg(QFileInfo(path).completeBaseName()));
+    rememberDatabase(path);
+    refreshCurrent();
+}
+
+void MainWindow::refreshCurrent()
+{
+    auto *page = static_cast<Page *>(m_tabs->currentWidget());
+    if (m_stale.remove(page))
+        page->refresh();
+}
+
+bool MainWindow::switchDatabase(const std::function<void()> &action)
+{
+    if (!attempt(this, u"Database Error"_s, action))
+        return false;
+    buildPages();
+    return true;
+}
+
+void MainWindow::newDatabase()
+{
+    const QString path = QFileDialog::getSaveFileName(
+        this, u"New Database"_s, QFileInfo(m_db.path()).absolutePath() + u"/new_program.sqlite"_s, fileFilter,
+        nullptr, QFileDialog::DontConfirmOverwrite); // existing files are always refused
+    if (!path.isEmpty() && switchDatabase([&] { m_db.createNew(withSuffix(path)); }))
+        showResult(this, u"New Database"_s, u"Created with the standard traits and markers:\n"_s + m_db.path());
+}
+
+void MainWindow::openDatabase()
+{
+    const QString path = QFileDialog::getOpenFileName(this, u"Open Database"_s,
+                                                      QFileInfo(m_db.path()).absolutePath(), fileFilter);
+    if (!path.isEmpty())
+        switchDatabase([&] { m_db.openExisting(path); });
+}
+
+void MainWindow::saveAs()
+{
+    const QFileInfo current(m_db.path());
+    const QString old = m_db.path();
+    const QString path = QFileDialog::getSaveFileName(
+        this, u"Save Database As"_s, current.absolutePath() + u'/' + current.completeBaseName() + u"_copy.sqlite"_s,
+        fileFilter, nullptr, QFileDialog::DontConfirmOverwrite);
+    if (!path.isEmpty() && switchDatabase([&] { m_db.saveAs(withSuffix(path)); })) {
+        showResult(this, u"Database Saved"_s,
+                   u"You are now working in:\n%1\n\nThe earlier file stays as it was:\n%2"_s.arg(m_db.path(), old));
+    }
+}
+
+void MainWindow::backup()
+{
+    QString file;
+    if (attempt(this, u"Backup Error"_s, [&] { file = m_db.backup(); }))
+        showResult(this, u"Backup Saved"_s, u"Backup saved to:\n"_s + file);
+}

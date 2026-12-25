@@ -1,0 +1,1156 @@
+#include "database.h"
+#include "filter.h"
+#include "labels.h"
+#include "trialimport.h"
+
+#include <QDir>
+#include <QFile>
+#include <QMap>
+#include <QSet>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <cmath>
+
+using namespace Qt::StringLiterals;
+
+static Rows rowsOf(const std::function<void(const RowSink &)> &list)
+{
+    Rows rows;
+    list([&rows](const QVariantList &row) { rows << row; });
+    return rows;
+}
+
+class TestCore : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir m_dir;
+    int m_count = 0;
+
+    QString newPath(const QString &suffix) { return m_dir.filePath(QString::number(++m_count) + suffix); }
+
+    QString csv(const QByteArray &content)
+    {
+        const QString path = newPath(u".csv"_s);
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(content) != content.size())
+            qFatal("cannot write test file");
+        return path;
+    }
+
+    static TrialInfo trial()
+    {
+        TrialInfo t;
+        t.code = u"T1"_s;
+        t.name = u"Trial"_s;
+        t.harvestYear = 2026;
+        t.season = u"Winter"_s;
+        t.type = u"Yield Trial"_s;
+        t.locationCode = u"BSH"_s;
+        t.locationName = u"Bushland"_s;
+        return t;
+    }
+
+    static QVariant value(const QString &dbPath, const QString &sql)
+    {
+        QVariant result;
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(u"QSQLITE"_s, u"check"_s);
+            db.setDatabaseName(dbPath);
+            db.open();
+            QSqlQuery query(sql, db);
+            if (query.next())
+                result = query.value(0);
+        }
+        QSqlDatabase::removeDatabase(u"check"_s);
+        return result;
+    }
+
+    // Current value of a trait, by plot barcode.
+    static double observed(Database &db, const QString &barcode, const QString &trait)
+    {
+        const TrialGrid grid = db.trialGrid(1);
+        for (const Trait &t : grid.traits) {
+            for (const QVariantList &p : grid.plots) {
+                if (t.code == trait && p[1] == barcode)
+                    return grid.values.value({p[0].toLongLong(), t.id}).value.toDouble();
+            }
+        }
+        return -1;
+    }
+
+private slots:
+    void pedigree()
+    {
+        QCOMPARE(buildPedigree(u"A"_s, u"B"_s, u"Single Cross"_s), u"A / B"_s);
+        QCOMPARE(buildPedigree(u"A"_s, u"B"_s, u"Three-Way Cross"_s), u"A // B"_s);
+        QCOMPARE(buildPedigree(u"A"_s, u"B"_s, u"Backcross"_s, u"BC1F1"_s), u"A*2 / B"_s);
+        QCOMPARE(buildPedigree(u"A"_s, u"B"_s, u"Backcross"_s, u"BC2"_s), u"A*3 / B"_s);
+        QCOMPARE(buildPedigree(u"A"_s, u"B"_s, u"Backcross"_s), u"A* / B"_s);
+        QCOMPARE(buildPedigree(u"A"_s, u"B"_s, u"Wheat x Maize DH"_s), u"A / B (DH)"_s);
+        QCOMPARE(buildPedigree(u"A"_s, u"B"_s, u"Self/Selection"_s), u"A (Sel)"_s);
+    }
+
+    void sqlSplitting()
+    {
+        QCOMPARE(splitSql(u"-- a; b\nSELECT ';''--';/* ; */ SELECT 2"_s),
+                 (QStringList{u"SELECT ';''--'"_s, u"SELECT 2"_s}));
+    }
+
+    void csvParsing()
+    {
+        const Table t = readTable(csv("\xEF\xBB\xBF" "a,b\r\n\"x, \"\"y\"\"\",NA\r\n\r\n007,2.5\r\n"));
+        QCOMPARE(t.columns, (QStringList{u"a"_s, u"b"_s}));
+        QCOMPARE(t.rows.size(), 2);
+        QCOMPARE(t.at(0, u"a"_s).toString(), u"x, \"y\""_s);
+        QVERIFY(!t.at(0, u"b"_s).isValid());
+        QCOMPARE(t.at(1, u"a"_s).toString(), u"007"_s);
+        QCOMPARE(t.fileRows[1], 4);
+    }
+
+    void fieldBookAndMarkers() // made-up data
+    {
+        Database db(newPath(u".sqlite"_s));
+        TrialInfo t = trial();
+        const QString book = csv(
+            "plot_barcode,entry_number,designation,pedigree,germplasm_type,is_check,rep,block,range_row,pass_col,"
+            "HD_DOY,HT_CM,GY_BUAC,TW_LBBU,TKW_G,WSMV_1_9\n"
+            "AYT-101,1,Check A,,Cultivar,1,1,1,1,1,120,82,102.4,60.1,34.2,3\n"
+            "AYT-102,2,Line 1,Check A / Line X,Breeding Line,0,1,1,1,2,122,85,98.7,59.4,33.0,4\n"
+            "AYT-103,3,Line 2,Check A // Line 1,DH Line,0,1,1,1,3,119,79,107.9,60.8,35.6,2\n"
+            "AYT-201,2,Line 1,Check A / Line X,Breeding Line,0,2,2,2,1,123,86,96.2,59.0,32.7,4\n"
+            "AYT-202,3,Line 2,Check A // Line 1,DH Line,0,2,2,2,2,118,80,109.3,61.0,35.1,2\n"
+            "AYT-203,1,Check A,,Cultivar,1,2,2,2,3,121,83,100.8,60.3,34.0,3\n");
+        QCOMPARE(db.importFieldBook(book, t), 6);
+        QCOMPARE(db.importKasp(csv("designation,marker_name,allele_call\nCheck A,Rht-B1b_KASP,T\n"
+                                   "Check A,Wsm2_KASP,+\nLine 1,Wsm2_KASP,-\nLine 2,Fhb7_KASP,+\n")), 4);
+        QCOMPARE(db.trialGrid(1).plots.size(), 6);
+        QCOMPARE(db.trialGrid(1).traits.size(), 6);
+        QCOMPARE(observed(db, u"AYT-101"_s, u"GY_BUAC"_s), 102.4);
+        QCOMPARE(rowsOf([&](const RowSink &sink) { db.markerCalls(sink, u"Fhb7"_s); }).size(), 1);
+        QCOMPARE(db.trials().size(), 1);
+    }
+
+    void failedImportChangesNothing()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const QString file = csv("plot_barcode,designation,rep,range_row,pass_col,GY_BUAC\n"
+                                 "P1,L1,1,1,1,80\nP2,L2,1,1,2,abc\n");
+        try {
+            db.importFieldBook(file, trial());
+            QFAIL("expected an error");
+        } catch (const Error &e) {
+            QCOMPARE(e.message(), u"Row 3: GY_BUAC is not a number: \"abc\""_s);
+        }
+        QVERIFY(db.trials().isEmpty());
+        QVERIFY(db.designations().isEmpty());
+    }
+
+    void winterSurvivalIsStored()
+    {
+        const QString path = newPath(u".sqlite"_s);
+        Database db(path);
+        db.importFieldBook(csv("plot_barcode,designation,rep,range_row,pass_col,WINT_SURV\n"
+                               "P1,L1,1,1,1,95\n"), trial());
+        QCOMPARE(value(path, u"SELECT value_numeric FROM observations"_s).toDouble(), 95.0);
+    }
+
+    void reimportReplacesValues()
+    {
+        const QString path = newPath(u".sqlite"_s);
+        Database db(path);
+        const QByteArray header = "plot_barcode,designation,rep,range_row,pass_col,GY_BUAC,HT_CM\n";
+        db.importFieldBook(csv(header + "P1,L1,1,1,1,90,85\nP2,L2,1,1,2,70,80\n"), trial());
+        {
+            QSqlDatabase other = QSqlDatabase::addDatabase(u"QSQLITE"_s, u"other"_s);
+            other.setDatabaseName(path);
+            QVERIFY(other.open());
+            QSqlQuery query(other);
+            QVERIFY(query.exec(u"INSERT INTO observations (plot_id, trait_id, value_numeric, observer) "
+                                "SELECT 1, trait_id, 50, 'JZ' FROM traits WHERE trait_code = 'GY_BUAC'"_s));
+        }
+        QSqlDatabase::removeDatabase(u"other"_s);
+
+        // Lower yield for P1, blank height, and P2 is not in the file.
+        const QString corrected = csv(header + "P1,L1,1,1,1,60,\n");
+        db.importFieldBook(corrected, trial());
+        db.importFieldBook(corrected, trial());
+        QCOMPARE(observed(db, u"P1"_s, u"GY_BUAC"_s), 60.0);
+        QCOMPARE(observed(db, u"P1"_s, u"HT_CM"_s), 85.0);
+        QCOMPARE(observed(db, u"P2"_s, u"GY_BUAC"_s), 70.0);
+        QCOMPARE(value(path, u"SELECT COUNT(*) FROM observations"_s).toInt(), 5);
+        QCOMPARE(value(path, u"SELECT COUNT(*) FROM observations WHERE observer = 'JZ'"_s).toInt(), 1);
+
+        // A failed import must not remove the old values.
+        QVERIFY_THROWS_EXCEPTION(Error, db.importFieldBook(csv(header + "P1,L1,1,1,1,55,bad\n"), trial()));
+        QCOMPARE(observed(db, u"P1"_s, u"GY_BUAC"_s), 60.0);
+    }
+
+    void crosses()
+    {
+        Database db(newPath(u".sqlite"_s));
+        CrossRecord c;
+        c.crossCode = u"26X-001"_s;
+        c.female = u"TAM 205"_s;
+        c.male = u"TAM 204"_s;
+        c.crossType = u"Single Cross"_s;
+        c.resultingDesignation = u"TX26-X001-F1"_s;
+        QCOMPARE(db.recordCross(c), u"TAM 205 / TAM 204"_s);
+        QCOMPARE(db.germplasm(u"X001"_s).constFirst()[6].toString(), u"TAM 205"_s);
+
+        c.resultingDesignation = u"OTHER"_s; // the cross code is a duplicate
+        QVERIFY_THROWS_EXCEPTION(Error, db.recordCross(c));
+        QCOMPARE(db.designations().size(), 3);
+        c.female.clear();
+        QVERIFY_THROWS_EXCEPTION(Error, db.recordCross(c));
+    }
+
+    void backups()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const QString copy = db.backup();
+        QCOMPARE(value(copy, u"SELECT COUNT(*) FROM traits"_s).toInt(), 22);
+        QCOMPARE(value(copy, u"PRAGMA integrity_check"_s).toString(), u"ok"_s);
+    }
+
+    void upgradesOldDatabase()
+    {
+        const QString dir = newPath(u"old"_s);
+        QVERIFY(QDir().mkpath(dir));
+        const QString path = dir + u"/master_wheat.sqlite"_s;
+        {
+            QSqlDatabase old = QSqlDatabase::addDatabase(u"QSQLITE"_s, u"old"_s);
+            old.setDatabaseName(path);
+            QVERIFY(old.open());
+            QFile schema(QStringLiteral(SCHEMA_FILE));
+            QVERIFY(schema.open(QIODevice::ReadOnly));
+            QSqlQuery query(old);
+            for (const QString &sql : splitSql(QString::fromUtf8(schema.readAll())))
+                QVERIFY(query.exec(sql));
+            QVERIFY(query.exec(u"INSERT INTO germplasm (designation) VALUES ('Old line')"_s));
+        }
+        QSqlDatabase::removeDatabase(u"old"_s);
+        {
+            Database db(path);
+            QCOMPARE(db.germplasm(u"Old"_s, {}, u"Active"_s).size(), 1);
+        }
+        Database again(path); // already upgraded: no second backup
+        QCOMPARE(QDir(dir + u"/Backups"_s).entryList({u"*.sqlite"_s}).size(), 1);
+        QCOMPARE(value(path, u"SELECT data_type FROM traits WHERE trait_code = 'WINT_SURV'"_s).toString(), u"NUMERIC"_s);
+    }
+
+    void distributions()
+    {
+        // Published table values.
+        QVERIFY(std::abs(tQuantile975(1) - 12.706) < 0.001);
+        QVERIFY(std::abs(tQuantile975(10) - 2.2281) < 0.0001);
+        QVERIFY(std::abs(tQuantile975(120) - 1.9799) < 0.0001);
+        QVERIFY(std::abs(fTestP(3.3258, 5, 10) - 0.05) < 0.0001);
+        QVERIFY(std::abs(fTestP(6.9266, 2, 12) - 0.01) < 0.0001);
+    }
+
+    void rcbdAnalysis()
+    {
+        // 3 entries x 3 blocks, checked against the textbook sums of squares.
+        const double y[3][3] = {{10, 12, 11}, {14, 15, 16}, {17, 18, 16}};
+        QList<PlotValue> values;
+        double total = 0;
+        for (int e = 0; e < 3; ++e)
+            for (int b = 0; b < 3; ++b) {
+                values << PlotValue{e, b, y[e][b]};
+                total += y[e][b];
+            }
+        const Fit fit = fitEntries(values, 3, 3);
+        double ssT = 0, ssE = 0, ssB = 0;
+        for (int i = 0; i < 3; ++i) {
+            const double em = (y[i][0] + y[i][1] + y[i][2]) / 3, bm = (y[0][i] + y[1][i] + y[2][i]) / 3;
+            ssE += 3 * (em - total / 9) * (em - total / 9);
+            ssB += 3 * (bm - total / 9) * (bm - total / 9);
+            for (int b = 0; b < 3; ++b)
+                ssT += (y[i][b] - total / 9) * (y[i][b] - total / 9);
+            QVERIFY(std::abs(fit.means[i] - em) < 1e-9);
+        }
+        const double ms = (ssT - ssE - ssB) / 4;
+        QCOMPARE(fit.errorDf, 4);
+        QVERIFY(std::abs(fit.errorMs - ms) < 1e-9);
+        QVERIFY(std::abs(fit.f - ssE / 2 / ms) < 1e-9);
+        QVERIFY(std::abs(fit.heritability - (1 - 2 * ms / ssE)) < 1e-9);
+        QVERIFY(std::abs(fit.lsd - 2.77645 * std::sqrt(2 * ms / 3)) < 1e-4);
+    }
+
+    void unbalancedMeansAreAdjusted()
+    {
+        // Exactly additive data: entry 0 is a check, entries 1 and 2 appear once, in a poor and a good block.
+        const QList<PlotValue> values{{0, 0, 50}, {0, 1, 70}, {1, 0, 55}, {2, 1, 71}};
+        const Fit fit = fitEntries(values, 3, 2);
+        QVERIFY(std::abs(fit.means[0] - 60) < 1e-9);
+        QVERIFY(std::abs(fit.means[1] - 65) < 1e-9);
+        QVERIFY(std::abs(fit.means[2] - 61) < 1e-9);
+        QVERIFY(!fitEntries({{0, 0, 1}, {1, 1, 2}}, 2, 2).connected);
+    }
+
+    void designs()
+    {
+        DesignSpec s;
+        s.entries = 30;
+        s.checks = {0, 1};
+        for (int type = 0; type < 4; ++type) {
+            s.type = DesignSpec::Type(type);
+            const QList<PlannedPlot> plots = makeDesign(s);
+            QSet<int> numbers;
+            QSet<std::pair<int, int>> positions;
+            QMap<int, int> uses;
+            for (const PlannedPlot &p : plots) {
+                numbers.insert(p.number);
+                positions.insert({p.range, p.pass});
+                ++uses[p.entry];
+                QVERIFY(p.pass >= 1 && p.pass <= s.plotsPerRange);
+            }
+            QCOMPARE(numbers.size(), plots.size());
+            QCOMPARE(positions.size(), plots.size());
+            QCOMPARE(uses.size(), 30);
+            for (int e = 0; e < 30; ++e) {
+                const int expected = type == DesignSpec::Unreplicated ? 1
+                    : type == DesignSpec::Augmented ? (e < 2 ? 4 : 1) : 3;
+                QCOMPARE(uses[e], expected);
+            }
+        }
+        // Alpha-lattice, 7 blocks of 5: no pair of entries meets twice.
+        s.type = DesignSpec::Alpha;
+        s.entries = 35;
+        QMap<std::pair<int, int>, QList<int>> blocks;
+        for (const PlannedPlot &p : makeDesign(s))
+            blocks[{p.rep, p.block}] << p.entry;
+        QSet<std::pair<int, int>> pairs;
+        for (const QList<int> &b : std::as_const(blocks)) {
+            QCOMPARE(b.size(), 5);
+            for (int x : b)
+                for (int y : b)
+                    if (x < y) {
+                        QVERIFY(!pairs.contains({x, y}));
+                        pairs.insert({x, y});
+                    }
+        }
+        s.type = DesignSpec::Augmented;
+        s.checks.clear();
+        QVERIFY_THROWS_EXCEPTION(Error, makeDesign(s));
+    }
+
+    void breedingCycle()
+    {
+        Database db(newPath(u".sqlite"_s));
+        CrossRecord c;
+        c.crossCode = db.nextCrossCode();
+        c.female = u"A"_s;
+        c.male = u"B"_s;
+        c.crossType = u"Single Cross"_s;
+        c.resultingDesignation = u"X1"_s;
+        db.recordCross(c);
+        QVERIFY(db.nextCrossCode().endsWith("-002"_L1));
+
+        // Derive lines, run a trial, analyse, advance.
+        QCOMPARE(db.deriveLines({db.germplasmId(u"X1"_s)}, 3, {}, u"Preliminary yield trial"_s), 3);
+        const Rows lines = db.germplasm(u"X1-"_s);
+        QCOMPARE(lines.size(), 3);
+        QCOMPARE(lines[0][3].toString(), u"F2"_s);
+        QCOMPARE(lines[0][8].toString(), u"A / B"_s);
+
+        TrialInfo t = trial();
+        DesignSpec design;
+        design.entries = 4;
+        design.checks = {3};
+        const QList<qint64> ids{lines[0][0].toLongLong(), lines[1][0].toLongLong(), lines[2][0].toLongLong(),
+                                db.germplasmId(u"A"_s)};
+        const qint64 trialId = db.createTrial(t, design, ids);
+        QVERIFY_THROWS_EXCEPTION(Error, db.createTrial(t, design, ids));
+        qint64 yield = 0;
+        for (const Trait &tr : db.traits())
+            if (tr.code == "GY_BUAC"_L1)
+                yield = tr.id;
+        for (const QVariantList &p : db.trialGrid(trialId).plots)
+            db.setObservation(p[0].toLongLong(), yield,
+                              QString::number(50 + 10 * p[2].toInt() + p[6].toInt() + p[8].toInt() * p[2].toInt() % 3));
+        QVERIFY_THROWS_EXCEPTION(Error, db.setObservation(1, yield, u"abc"_s));
+        const Analysis a = db.analyse({trialId});
+        QCOMPARE(a.entries.size(), 4);
+        QCOMPARE(a.traits.size(), 1);
+        QCOMPARE(a.fits[0].errorDf, 6);
+        const QList<double> index = selectionIndex(a);
+        for (qsizetype i = 0; i < 4; ++i)
+            for (qsizetype j = 0; j < 4; ++j)
+                QCOMPARE(index[i] < index[j], a.entries[i].means[0] < a.entries[j].means[0]);
+        db.setOutlier(1, yield, true);
+        QCOMPARE(db.analyse({trialId}).fits[0].count, 11);
+
+        db.setStage({ids[0], ids[1]}, u"Advanced yield trial"_s, {});
+        QCOMPARE(db.germplasm(QString(), u"Advanced yield trial"_s).size(), 2);
+        QVERIFY_THROWS_EXCEPTION(Error, db.remove(u"germplasm"_s, ids[0]));
+        db.remove(u"trials"_s, trialId);
+        QVERIFY(db.trials().isEmpty());
+        QVERIFY(!rowsOf([&](const RowSink &sink) { db.history(sink, u"Advanced"_s); }).isEmpty());
+    }
+
+    void twoTrials()
+    {
+        // Trial 2 is 20 higher. Line C is only in trial 2 and must not benefit from it.
+        Database db(newPath(u".sqlite"_s));
+        const QByteArray header = "plot_barcode,designation,rep,range_row,pass_col,GY_BUAC\n";
+        TrialInfo t = trial();
+        db.importFieldBook(csv(header + "P1,A,1,1,1,50\nP2,B,1,1,2,60\n"), t);
+        t.code = u"T2"_s;
+        db.importFieldBook(csv(header + "Q1,A,1,1,1,70\nQ2,B,1,1,2,80\nQ3,C,1,1,3,75\n"), t);
+        const Analysis a = db.analyse({1, 2});
+        QMap<QString, double> means;
+        for (const AnalysisEntry &e : a.entries)
+            means[e.designation] = e.means[0];
+        QVERIFY(std::abs(means[u"A"_s] - 60) < 1e-9);
+        QVERIFY(std::abs(means[u"B"_s] - 70) < 1e-9);
+        QVERIFY(std::abs(means[u"C"_s] - 65) < 1e-9);
+    }
+
+    void traitInOneOfTwoTrials()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const QByteArray header = "plot_barcode,designation,rep,range_row,pass_col,GY_BUAC";
+        TrialInfo t = trial();
+        db.importFieldBook(csv(header + ",HT_CM\nP1,A,1,1,1,50,80\nP2,B,1,1,2,60,90\nP3,A,2,2,1,51,82\nP4,B,2,2,2,63,91\n"), t);
+        const Fit alone = db.analyse({1}).fits[1];
+        t.code = u"T2"_s;
+        db.importFieldBook(csv(header + "\nQ1,A,1,1,1,70\nQ2,B,1,1,2,80\n"), t);
+        const Analysis both = db.analyse({1, 2});
+        QCOMPARE(both.traits[1].code, u"HT_CM"_s);
+        QCOMPARE(both.fits[1].errorDf, alone.errorDf);
+        QCOMPARE(both.fits[1].lsd, alone.lsd);
+    }
+
+    void plotsStayInTheirTrial()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const QString file = csv("plot_barcode,designation,rep,range_row,pass_col,GY_BUAC\nP1,A,1,1,1,50\n");
+        db.importFieldBook(file, trial());
+        TrialInfo other = trial();
+        other.code = u"T1_filled"_s;
+        QVERIFY_THROWS_EXCEPTION(Error, db.importFieldBook(file, other));
+        QCOMPARE(db.trials().size(), 1);
+        QCOMPARE(db.importFieldBook(file, db.trialInfo(1)), 1);
+        QCOMPARE(db.trialInfo(1).locationName, u"Bushland"_s);
+    }
+
+    void seedLedger()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const qint64 line = db.save(u"germplasm"_s, 0, {{u"designation"_s, u"L"_s}});
+        const qint64 lot = db.addSeedLot({{u"lot_barcode"_s, db.nextLotBarcode()}, {u"germplasm_id"_s, line},
+                                          {u"harvest_year"_s, 2026}, {u"storage_location"_s, u"Cold"_s}}, 100);
+        db.adjustSeed(lot, -30.5, u"Planting"_s);
+        QCOMPARE(rowsOf([&](const RowSink &sink) { db.inventory(sink, {}, true); })[0][5].toDouble(), 69.5);
+        QVERIFY_THROWS_EXCEPTION(Error, db.adjustSeed(lot, -80, u"Too much"_s));
+        db.adjustSeed(lot, -69.5, u"Planting"_s);
+        QVERIFY(rowsOf([&](const RowSink &sink) { db.inventory(sink, {}, true); }).isEmpty());
+        QCOMPARE(db.seedTransactions(lot).size(), 3);
+    }
+
+    void importWarnings()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const QString file = csv("plot_barcode,designation,rep,range_row,pass_col,GY_BUAC\nP1,L1,1,1,1,900\n");
+        QStringList warnings;
+        db.importFieldBook(file, trial(), &warnings);
+        QCOMPARE(warnings.size(), 1);
+        qint64 yield = db.trialGrid(1).traits[0].id;
+        db.setOutlier(1, yield, true);
+        db.importFieldBook(file, trial()); // the same value keeps its mark
+        QVERIFY(db.trialGrid(1).values.value({1, yield}).outlier);
+        warnings.clear();
+        QCOMPARE(db.importKasp(csv("designation,marker_name,allele_call\nL1,M,T\nnobody,M,T\n"), &warnings), 1);
+        QCOMPARE(warnings.size(), 1);
+    }
+
+    void columnFilters()
+    {
+        QVERIFY(matchesFilter(u"TAM 205"_s, u"tam"_s));
+        QVERIFY(matchesFilter(u"TAM 205"_s, u"jagger | tam"_s));
+        QVERIFY(!matchesFilter(u"TAM 205"_s, u"!=tam"_s));
+        QVERIFY(matchesFilter(u"TAM 205"_s, u"=tam 205"_s));
+        QVERIFY(!matchesFilter(u"TAM 205"_s, u"=tam"_s));
+        QVERIFY(matchesFilter(u"102.4"_s, u">100"_s));
+        QVERIFY(!matchesFilter(u"9.5"_s, u">=10"_s)); // as numbers, not as text
+        QVERIFY(matchesFilter(u"85"_s, u"80..90"_s));
+        QVERIFY(!matchesFilter(u""_s, u"80..90"_s));
+        QVERIFY(!matchesFilter(u""_s, u"<5"_s));
+        QVERIFY(matchesFilter(u""_s, u"="_s));
+        QVERIFY(!matchesFilter(u""_s, u"!="_s));
+        QVERIFY(matchesFilter(u"x"_s, u">"_s));
+        QVERIFY(matchesFilter(u"x"_s, u" | "_s));
+    }
+
+    void pedigreeText()
+    {
+        const auto check = [](const QString &text, const QString &female, const QString &male, int fd = 1, int md = 1) {
+            const auto p = splitPedigree(text);
+            return p && p->female == female && p->male == male && p->femaleDose == fd && p->maleDose == md;
+        };
+        QVERIFY(check(u"A / B"_s, u"A"_s, u"B"_s));
+        QVERIFY(check(u"TAM 205 / Kronos // TAM 204"_s, u"TAM 205 / Kronos"_s, u"TAM 204"_s));
+        QVERIFY(check(u"A/B//C/3/D/E"_s, u"A/B//C"_s, u"D/E"_s));
+        QVERIFY(check(u"A/B//C/D"_s, u"A/B"_s, u"C/D"_s));
+        QVERIFY(check(u"TAM 205*2 / PI 418587"_s, u"TAM 205"_s, u"PI 418587"_s, 2));
+        QVERIFY(check(u"PI 1/3*TAM 111"_s, u"PI 1"_s, u"TAM 111"_s, 1, 3));
+        QVERIFY(check(u"A* / B"_s, u"A"_s, u"B"_s, 0));
+        QVERIFY(check(u"A / B (DH)"_s, u"A"_s, u"B"_s));
+        QVERIFY(check(u"C/(A//B)"_s, u"C"_s, u"(A//B)"_s));
+        QVERIFY(!splitPedigree(u"TAM 111"_s));
+        QVERIFY(!splitPedigree(u"N/A"_s));
+        QVERIFY(!splitPedigree(u"A /"_s));
+    }
+
+    void pedigreeGraph()
+    {
+        using R = PedigreeGraph::LineRecord;
+        const PedigreeGraph g({R{1, u"X"_s, u"a / B // C"_s}, R{2, u"A"_s, {}}, R{3, u"Y"_s, u"X*2 / C"_s},
+                               R{4, u"Y-1"_s, u"X*2 / C"_s, 3, 0, u"Self/Selection"_s}, R{5, u"Alone"_s, {}},
+                               R{6, u"Loop1"_s, u"Loop2 / A"_s}, R{7, u"Loop2"_s, u"Loop1 / A"_s},
+                               R{8, u"Own"_s, u"Own"_s}});
+        QCOMPARE(g.nodes().size(), 8 + 3); // plus B, C and the cross A / B
+        const PedigreeNode x = g.nodes()[g.nodeOf(1)];
+        QCOMPARE(g.nodes()[x.female].kind, PedigreeNode::Cross);
+        QCOMPARE(g.nodes()[x.female].female, g.nodeOf(2)); // linked to the line, ignoring case
+        QCOMPARE(g.nodes()[g.nodeOf(3)].femaleDose, 2);
+        QCOMPARE(g.nodes()[g.nodeOf(4)].female, g.nodeOf(3));
+        QCOMPARE(g.nodes()[g.nodeOf(4)].male, -1);
+        QCOMPARE(g.nodes()[g.nodeOf(8)].female, -1);
+
+        QCOMPARE(g.relatives({g.nodeOf(4)}, true, false).size(), 7);
+        QCOMPARE(g.relatives({g.nodeOf(1)}, false, true).size(), 3);
+        QSet<int> all;
+        for (int i = 0; i < g.nodes().size(); ++i)
+            all.insert(i);
+        const auto layout = g.layout(all);
+        const auto places = layout.places; // must also finish for the circular pedigree
+        QCOMPARE(places.size(), all.size());
+        for (int i : all) {
+            for (int j : all)
+                QVERIFY(i == j || places[i].x() != places[j].x() || std::abs(places[i].y() - places[j].y()) > 0.999);
+        }
+        QVERIFY(places[g.nodeOf(4)].x() > places[g.nodeOf(3)].x());
+        QVERIFY(places[g.nodeOf(3)].x() > places[g.nodeOf(1)].x());
+        // C is a parent of X and, one generation later, of Y: that link goes around the box of X.
+        const int c = g.nodes()[g.nodeOf(3)].male;
+        const auto bends = layout.bends.value({c, g.nodeOf(3)});
+        QCOMPARE(bends.size(), 1);
+        for (const QPointF &p : places)
+            QVERIFY(p.x() != bends[0].x() || std::abs(p.y() - bends[0].y()) > 0.999);
+    }
+
+    void locationRecords()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const QByteArray header = "Name,Abbreviation,Country Code,Country Name,Program,Type,Latitude,Longitude,"
+                                  "Altitude,NOAA Station ID\n";
+        QCOMPARE(db.importLocations(csv(header + "Bushland,BSH,usa,United States,TAM,Farm,35.19,-102.06,1170,"
+                                                 "GHCND:USC00411267\nLab,LAB,,,,Lab,,,,\n")), 2);
+        Rows rows = db.locationList();
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows[0].mid(1), (QVariantList{u"Bushland"_s, u"BSH"_s, u"USA"_s, u"United States"_s, u"TAM"_s,
+                                              u"Farm"_s, 35.19, -102.06, 1170.0, u"GHCND:USC00411267"_s}));
+        // Again with one change and a blank, which keeps the old value.
+        db.importLocations(csv("Name,Abbreviation,Program,Altitude\nBushland,BSH,,1180\n"));
+        rows = db.locationList();
+        QCOMPARE(rows[0][5].toString(), u"TAM"_s);
+        QCOMPARE(rows[0][6].toString(), u"Farm"_s);
+        QCOMPARE(rows[0][9].toDouble(), 1180.0);
+        QVERIFY_THROWS_EXCEPTION(Error, db.importLocations(csv("Name,Abbreviation,Latitude\nOK,OK,1\nBad,BAD,95\n")));
+        QCOMPARE(db.locationList().size(), 2);
+    }
+
+    void switchingDatabases()
+    {
+        const QString first = newPath(u".sqlite"_s), second = m_dir.filePath(u"new folder/program.sqlite"_s);
+        Database db(first);
+        db.save(u"germplasm"_s, 0, {{u"designation"_s, u"L1"_s}});
+
+        db.saveAs(second); // now working in the copy
+        QCOMPARE(db.path(), QFileInfo(second).absoluteFilePath());
+        db.save(u"germplasm"_s, 0, {{u"designation"_s, u"L2"_s}});
+        QCOMPARE(db.designations().size(), 2);
+        QVERIFY(QFileInfo(db.backup()).fileName().startsWith("program_"_L1));
+
+        // Everything that must be refused leaves the current database open and the files as they were.
+        const QString notes = csv("this is not a database, only some text that is long enough to be read\n");
+        const QString foreign = newPath(u".sqlite"_s);
+        {
+            QSqlDatabase other = QSqlDatabase::addDatabase(u"QSQLITE"_s, u"foreign"_s);
+            other.setDatabaseName(foreign);
+            QVERIFY(other.open());
+            QSqlQuery query(other);
+            QVERIFY(query.exec(u"CREATE TABLE something (x)"_s));
+        }
+        QSqlDatabase::removeDatabase(u"foreign"_s);
+        QVERIFY_THROWS_EXCEPTION(Error, db.openExisting(notes));
+        QVERIFY_THROWS_EXCEPTION(Error, db.openExisting(foreign));
+        QVERIFY_THROWS_EXCEPTION(Error, db.openExisting(m_dir.filePath(u"missing.sqlite"_s)));
+        QVERIFY_THROWS_EXCEPTION(Error, db.createNew(first));
+        QVERIFY_THROWS_EXCEPTION(Error, db.saveAs(first));
+        QCOMPARE(value(foreign, u"SELECT COUNT(*) FROM sqlite_master"_s).toInt(), 1);
+        QCOMPARE(db.designations().size(), 2);
+
+        db.openExisting(first);
+        QCOMPARE(db.designations(), QStringList{u"L1"_s});
+        db.createNew(newPath(u".sqlite"_s));
+        QVERIFY(db.designations().isEmpty());
+        QCOMPARE(db.traits().size(), 22);
+    }
+
+    // tests/data/t3_trials was written by LibreOffice: dates, formulas, long texts, three sheets.
+    void excelFiles()
+    {
+        const QString old = QStringLiteral(TEST_DATA "/t3_trials.xls"), current = QStringLiteral(TEST_DATA "/t3_trials.xlsx");
+        QCOMPARE(sheetNames(old), (QStringList{u"Trials"_s, u"Long text"_s, u"Titled"_s}));
+        QCOMPARE(sheetNames(current), sheetNames(old));
+        for (const auto &[sheet, header] : {std::pair(u"Trials"_s, 1), std::pair(u"Long text"_s, 1), std::pair(u"Titled"_s, 3)}) {
+            QCOMPARE(likelyHeaderRow(old, sheet), header);
+            const Table a = readTable(old, sheet, header), b = readTable(current, sheet, header);
+            QCOMPARE(a.columns, b.columns);
+            QCOMPARE(a.fileRows, b.fileRows);
+            QCOMPARE(a.rows.size(), b.rows.size());
+            for (qsizetype r = 0; r < a.rows.size(); ++r) {
+                for (qsizetype c = 0; c < a.columns.size(); ++c) {
+                    if (a.rows[r][c].typeId() == QMetaType::Double) // .xlsx keeps 15 digits here
+                        QVERIFY(std::abs(a.rows[r][c].toDouble() - b.rows[r][c].toDouble()) < 1e-9);
+                    else
+                        QCOMPARE(a.rows[r][c], b.rows[r][c]);
+                }
+            }
+        }
+        const Table trials = readTable(old);
+        QCOMPARE(trials.at(0, u"Grain Yield"_s).toDouble(), 81.75);
+        QCOMPARE(trials.at(0, u"my score"_s).toString(), u"low"_s);
+        QCOMPARE(trials.at(2, u"accession_name"_s).toString(), u"UC-G\u00fcero"_s);
+        QCOMPARE(trials.at(0, u"planting_date"_s).toString().left(10), u"2023-11-15"_s);
+        QCOMPARE(readTable(old, u"Titled"_s, 3).columns, (QStringList{u"Barcode"_s, u"Line"_s, u"Rep"_s, u"Rep (2)"_s}));
+
+        // Cut-off or damaged files give an error, never a crash.
+        QFile file(old);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray whole = file.readAll();
+        const QString broken = newPath(u".xls"_s);
+        for (int i = 0; i < 400; ++i) {
+            QByteArray data = i % 2 ? whole.left(whole.size() * i / 400) : whole;
+            for (int k = 0; k < 20 && i % 2 == 0; ++k)
+                data[(i * 7919LL + k * 104729LL) % data.size()] = char(i * 31 + k * 17);
+            QFile out(broken);
+            QVERIFY(out.open(QIODevice::WriteOnly) && out.write(data) == data.size());
+            out.close();
+            try {
+                readTable(broken);
+            } catch (const Error &) {
+            }
+        }
+    }
+
+    void trialTemplates()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const Table file = readTable(QStringLiteral(TEST_DATA "/t3_trials.xls"));
+        ImportTemplate t = suggestTemplate(file.columns, db.traits());
+        QCOMPARE(t.columns[u"plot_barcode"_s], u"plot_name"_s);
+        QCOMPARE(t.columns[u"designation"_s], u"accession_name"_s);
+        QCOMPARE(t.columns[u"range_row"_s], u"row_number"_s);
+        QCOMPARE(t.columns[u"pass_col"_s], u"col_number"_s);
+        QCOMPARE(t.columns[u"trial_code"_s], u"trial_name"_s);
+        QCOMPARE(t.others[u"Grain Yield"_s], u"GY_BUAC"_s);
+        t = ImportTemplate::fromJson(t.toJson());
+        QVERIFY(t.fits(file.columns));
+        QVERIFY(!t.fits({u"plot_name"_s}));
+
+        TrialInfo defaults;
+        defaults.season = u"Winter"_s;
+        QStringList warnings;
+        const auto result = db.importPlots(applyTemplate(file, t), u"t3"_s, defaults, 0, &warnings);
+        QCOMPARE(result.plots, 16);
+        QCOMPARE(result.trials, (QStringList{u"YT24_Davis"_s, u"YT24_Tulelake"_s}));
+        QCOMPARE(warnings.size(), 2); // two new locations
+        const QString path = db.path();
+        QCOMPARE(value(path, u"SELECT COUNT(*) FROM plots WHERE is_check = 1"_s).toInt(), 4);
+        QCOMPARE(value(path, u"SELECT planting_date FROM trials WHERE trial_code = 'YT24_Davis'"_s).toString(), u"2023-11-15"_s);
+        QCOMPARE(value(path, u"SELECT harvest_year FROM trials"_s).toInt(), 2024);
+        // Lines are numbered in order when there is no entry column, the same in every rep.
+        QCOMPARE(value(path, u"SELECT GROUP_CONCAT(entry_number) FROM plots WHERE trial_id = 1"_s).toString(), u"1,2,3,4,1,2,3,4"_s);
+        QCOMPARE(observed(db, u"YT24_Davis-101"_s, u"GY_BUAC"_s), 81.75);
+
+        const TrialGrid grid = db.trialGrid(1);
+        QVERIFY(grid.extraColumns.contains(u"seedlot_name"_s));
+        QVERIFY(!grid.extraColumns.contains(u"field_size"_s)); // blank in the whole file
+        QCOMPARE(grid.plots[0][10].toString(), u"101"_s);
+
+        // Results later, from a file with other columns and without the lines.
+        Table later = readTable(csv("Plot,Yield,Note\n101,90,lodged\n102,91,\n"));
+        ImportTemplate second;
+        second.columns.insert(u"plot_number"_s, u"Plot"_s);
+        second.others.insert(u"Yield"_s, u"GY_BUAC"_s);
+        QCOMPARE(db.importPlots(applyTemplate(later, second), u"later"_s, {}, 1).plots, 2);
+        QCOMPARE(observed(db, u"YT24_Davis-101"_s, u"GY_BUAC"_s), 90.0);
+        QCOMPARE(db.trialGrid(1).plots.size(), 8);
+        QCOMPARE(value(path, u"SELECT range_row FROM plots WHERE plot_barcode = 'YT24_Davis-101'"_s).toInt(), 1);
+        const QVariantMap extra = db.trialGrid(1).extras[1];
+        QCOMPARE(extra[u"Note"_s].toString(), u"lodged"_s);
+        QCOMPARE(extra[u"seedlot_name"_s].toString(), u"LOT-1"_s);
+
+        // One name for trials in two places is a mistake. Nothing is imported then.
+        later = readTable(csv("trial_name,location,year,plot_name,accession_name\nX,A,2025,x1,L1\nX,B,2025,x2,L2\n"));
+        QVERIFY_THROWS_EXCEPTION(Error, db.importPlots(applyTemplate(later, suggestTemplate(later.columns, {})), u"x"_s, defaults));
+        QCOMPARE(value(path, u"SELECT COUNT(*) FROM trials"_s).toInt(), 2);
+        QCOMPARE(value(path, u"SELECT COUNT(*) FROM locations WHERE location_code IN ('A', 'B')"_s).toInt(), 0);
+    }
+
+    void accessionImport()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const QString path = db.path();
+        db.save(u"germplasm"_s, 0, {{u"designation"_s, u"L1"_s}}); // only the name, as after a trial import
+        db.save(u"germplasm"_s, 0, {{u"designation"_s, u"L2"_s}, {u"species"_s, u"Triticum durum"_s},
+                                    {u"synonyms"_s, u"old2, x2"_s}, {u"notes"_s, u"mine"_s}});
+        const auto read = [&](const QByteArray &text) {
+            const Table file = readTable(csv(text));
+            return applyTemplate(file, suggestTemplate(file.columns, {}, accessionFields()), accessionFields());
+        };
+        const QByteArray header = "accession_name,species_name,population_name,organization_name(s),synonym(s),variety(s),"
+                                  "country_of_origin(s),notes(s),accession_number(s),purdy_pedigree,filial_generation,donor(s)\n";
+        const Table table = read(header + "L1,Triticum sp.,Pop,UC Davis,22.46,V1,USA,note,PI 1,A/B,F5,Joe\n"
+                                          "L2,Triticum aestivum,,UC Davis,\"X2, new2\",,,theirs,,,,Ann\n"
+                                          "L3,,,,old2,,,,,,,\n");
+        QCOMPARE(table.columns.first(2), (QStringList{u"designation"_s, u"species"_s}));
+        QVERIFY(table.columns.contains(u"extra:donor(s)"_s));
+
+        const auto before = db.compareAccessions(table);
+        QCOMPARE(before.added, 1);
+        QCOMPARE(before.existing, 2);
+        QCOMPARE(before.differences.size(), 3); // species, synonyms and notes of L2
+        QCOMPARE(value(path, u"SELECT COUNT(*) FROM germplasm"_s).toInt(), 2); // nothing written
+
+        const auto of = [&](const QString &column, const QString &line) {
+            return value(path, u"SELECT %1 FROM germplasm WHERE designation = '%2'"_s.arg(column, line)).toString();
+        };
+        QStringList warnings;
+        const auto merged = db.importAccessions(table, u"a.xls"_s, false, &warnings);
+        QCOMPARE(merged.added, 1);
+        QCOMPARE(merged.updated, 2);
+        QCOMPARE(warnings.size(), 1); // L3 has a synonym of L2
+        QCOMPARE(of(u"species"_s, u"L1"_s), u"Triticum sp."_s); // the default is not information
+        QCOMPARE(of(u"population || organization || variety_name || country_of_origin || accession_number"_s, u"L1"_s),
+                 u"PopUC DavisV1USAPI 1"_s);
+        QCOMPARE(of(u"pedigree_string || filial_generation"_s, u"L1"_s), u"A/BF5"_s);
+        QCOMPARE(of(u"extra_data"_s, u"L1"_s), u"{\"donor(s)\":\"Joe\"}"_s);
+        QCOMPARE(of(u"species"_s, u"L2"_s), u"Triticum durum"_s);
+        QCOMPARE(of(u"synonyms"_s, u"L2"_s), u"old2, x2, new2"_s);
+        QCOMPARE(of(u"notes"_s, u"L2"_s), u"mine"_s);
+        QCOMPARE(of(u"organization"_s, u"L2"_s), u"UC Davis"_s);
+        QCOMPARE(of(u"species"_s, u"L3"_s), u"Triticum aestivum"_s);
+        QCOMPARE(db.importAccessions(table, u"a.xls"_s, false).updated, 0); // again: nothing left to do
+        QCOMPARE(db.germplasm(u"new2"_s).size(), 1); // synonyms can be searched
+
+        db.importAccessions(table, u"a.xls"_s, true);
+        QCOMPARE(of(u"species"_s, u"L2"_s), u"Triticum aestivum"_s);
+        QCOMPARE(of(u"synonyms"_s, u"L2"_s), u"X2, new2"_s);
+        QCOMPARE(of(u"notes"_s, u"L2"_s), u"theirs"_s);
+        QCOMPARE(of(u"pedigree_string"_s, u"L1"_s), u"A/B"_s);
+        QVERIFY(rowsOf([&](const RowSink &sink) { db.history(sink, u"mine → theirs"_s); }).size() == 1);
+
+        // A mistake anywhere in the file imports nothing.
+        QVERIFY_THROWS_EXCEPTION(Error, db.importAccessions(read("accession_name,notes\nL9,a\nL9,b\n"), u"x"_s, true));
+        QCOMPARE(db.germplasmId(u"L9"_s), 0);
+    }
+
+    void traitColumns()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const QList<Trait> traits = db.traits();
+        const TraitColumn yield = readTraitColumn(u"Grain yield - kg/ha|CO_321:0001218"_s);
+        QCOMPARE(yield.name, u"Grain yield"_s);
+        QCOMPARE(yield.unit, u"kg/ha"_s);
+        QCOMPARE(yield.ontologyId, u"CO_321:0001218"_s);
+        QCOMPARE(readTraitColumn(u"Plot - A"_s).name, u"Plot - A"_s);
+        QCOMPARE(matchingTrait(u"Grain yield - kg/ha|CO_321:0001218"_s, traits), QString()); // not bu/ac
+        QCOMPARE(matchingTrait(u"Grain yield|CO_321:0001218"_s, traits), QString());         // unit unknown
+        QCOMPARE(matchingTrait(u"Grain Yield"_s, traits), u"GY_BUAC"_s);
+        QCOMPARE(matchingTrait(u"Test weight - LB/BU|CO_321:0000009"_s, traits), u"TW_LBBU"_s);
+        QCOMPARE(matchingTrait(u"Plant height|CO_321:0001301"_s, traits), u"HT_CM"_s);
+        QCOMPARE(matchingTrait(u"Grain protein content - %|CO_321:0001205"_s, traits), u"PROT_PCT"_s);
+        QCOMPARE(matchingTrait(u"Heading time - Julian date (JD)|CO_321:0001233"_s, traits), u"HD_DOY"_s);
+        const QVariantMap trait = proposedTrait(u"Grain yield - kg/ha|CO_321:0001218"_s, false, {u"GRAIN_YIELD_KGHA"_s});
+        QCOMPARE(trait[u"trait_code"_s].toString(), u"GRAIN_YIELD_KGHA_2"_s);
+        QCOMPARE(trait[u"category"_s].toString(), u"Yield Component"_s);
+        QCOMPARE(trait[u"unit"_s].toString(), u"kg/ha"_s);
+    }
+
+    void phenotypeImport()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const QString path = db.path();
+        const auto read = [&](const QByteArray &text) {
+            const Table file = readTable(csv(text));
+            return applyTemplate(file, suggestTemplate(file.columns, db.traits()));
+        };
+        TrialInfo defaults;
+        db.importPlots(read("trial_name,location,year,plot_name,accession_name,row_number,col_number\n"
+                            "T1,A,2023,p1,L1,1,1\nT1,A,2023,p2,L2,1,2\nT2,A,2023,p3,L1,1,1\n"), u"t"_s, defaults);
+
+        const QString yield = u"Grain yield - kg/ha|CO_321:0001218"_s;
+        const QByteArray header = "plot_name,Plant height|CO_321:0001301," + yield.toUtf8() + "\n";
+        const QVariantMap trait = proposedTrait(yield, false, {});
+        Table table = readTable(csv(header + "p1,85,6920.5\np2,.,7000\np3,400,\np9,90,1\n"));
+        ImportTemplate t = suggestTemplate(table.columns, db.traits());
+        t.others.insert(yield, trait[u"trait_code"_s].toString());
+        QStringList warnings;
+        auto result = db.importPhenotypes(applyTemplate(table, t), u"p.xls"_s, {trait}, &warnings);
+        QCOMPARE(result.plots, 3);
+        QCOMPARE(result.values, 4);
+        QCOMPARE(result.skipped, 1);
+        QCOMPARE(result.trials, (QStringList{u"T1"_s, u"T2"_s}));
+        QCOMPARE(warnings.size(), 2); // unknown plot, height of 400 cm
+        QCOMPARE(observed(db, u"p1"_s, u"GRAIN_YIELD_KGHA"_s), 6920.5);
+        QCOMPARE(value(path, u"SELECT COUNT(*) FROM observations o JOIN plots p USING (plot_id) "
+                              "WHERE p.plot_barcode = 'p2'"_s).toInt(), 1); // "." is no value
+        QCOMPARE(matchingTrait(yield, db.traits()), u"GRAIN_YIELD_KGHA"_s); // found by itself from now on
+        QCOMPARE(value(path, u"SELECT range_row FROM plots WHERE plot_barcode = 'p1'"_s).toInt(), 1);
+
+        // Again with a correction: replaced, not doubled. Blank cells keep what is there.
+        result = db.importPhenotypes(read(header + "p1,86,\n"), u"p.xls"_s, {});
+        QCOMPARE(result.values, 1);
+        QCOMPARE(observed(db, u"p1"_s, u"HT_CM"_s), 86.0);
+        QCOMPARE(observed(db, u"p1"_s, u"GRAIN_YIELD_KGHA"_s), 6920.5);
+        QCOMPARE(value(path, u"SELECT COUNT(*) FROM observations"_s).toInt(), 4);
+
+        // Nothing is stored, not even the new trait, when the file is wrong.
+        const qsizetype count = db.traits().size();
+        const QVariantMap other = proposedTrait(u"Rust - %|CO_321:1"_s, false, {});
+        table = readTable(csv("plot_barcode,RUST\np1,5\np2,tall\n"));
+        QVERIFY_THROWS_EXCEPTION(Error, db.importPhenotypes(table, u"p"_s, {other}));
+        table = readTable(csv("plot_barcode,RUST\nq1,5\n"));
+        QVERIFY_THROWS_EXCEPTION(Error, db.importPhenotypes(table, u"p"_s, {other}));
+        QCOMPARE(db.traits().size(), count);
+        QCOMPARE(value(path, u"SELECT COUNT(*) FROM observations"_s).toInt(), 4);
+    }
+
+    void chartStatistics()
+    {
+        const BoxStats s = boxStats({1, 2, 3, 4, 5, 6, 7, 8, 9, 40});
+        QCOMPARE(s.q1, 3.25); // as R: quantile(x)
+        QCOMPARE(s.median, 5.5);
+        QCOMPARE(s.q3, 7.75);
+        QCOMPARE(s.low, 1.0);
+        QCOMPARE(s.high, 9.0);
+        QCOMPARE(s.outside, (QList<double>{40}));
+        QCOMPARE(boxStats({5}).median, 5.0);
+        QCOMPARE(boxStats({}).count, 0);
+
+        for (const QList<double> &values : {QList<double>{0.1, 0.2, 0.3, 0.7, 0.9, 1.1}, {5, 5, 5}, {104, 105, 109, 111, 120},
+                                            {-3.5, 0, 12000.25, 9000, 8500}, {7}}) {
+            for (int wanted : {0, 1, 7}) {
+                const Bins bins = makeBins(values, wanted);
+                QVERIFY(bins.count >= 1 && bins.count <= 60);
+                for (double v : values) { // every value lies in its bin
+                    const double from = bins.start + bins.of(v) * bins.width;
+                    QVERIFY(v >= from - 1e-6 && v <= from + bins.width + 1e-6);
+                }
+            }
+        }
+        QCOMPARE(makeBins({104, 105, 109, 111, 120, 110, 111}).width, 2.0); // round and whole
+        QCOMPARE(makeBins({1, 1, 2, 2, 2, 3, 3}).width, 1.0);
+        QCOMPARE(niceTicks(1200, 13800, 6).size(), 6);
+
+        const Trend t = fitTrend({1, 2, 3, 4, 5}, {2, 4, 5, 4, 5}); // as R: lm, cor.test
+        QCOMPARE(t.slope, 0.6);
+        QCOMPARE(t.intercept, 2.2);
+        QVERIFY(std::abs(t.r - 0.7745967) < 1e-6);
+        QVERIFY(std::abs(t.p - 0.1240271) < 1e-5);
+        QVERIFY(std::isnan(fitTrend({1, 1, 1}, {1, 2, 3}).slope));
+        QVERIFY(std::isnan(fitTrend({1, 2, 3}, {2, 2, 2}).r));
+        QCOMPARE(fitTrend({1, 2, 3}, {2, 4, 6}).p, 0.0);
+
+        QCOMPARE(niceTicks(0, 10, 5), (QList<double>{0, 2, 4, 6, 8, 10}));
+        QCOMPARE(tickText(10000, 2000), u"10,000"_s);
+        QCOMPARE(tickText(0.25, 0.05), u"0.25"_s);
+        QStringList names{u"Rep 10"_s, u"Rep 2"_s, u"Rep 1"_s};
+        sortNaturally(names);
+        QCOMPARE(names, (QStringList{u"Rep 1"_s, u"Rep 2"_s, u"Rep 10"_s}));
+    }
+
+    void chartRecords()
+    {
+        Database db(newPath(u".sqlite"_s));
+        db.importFieldBook(csv("plot_barcode,designation,rep,range_row,pass_col,is_check,GY_BUAC\n"
+                               "a,L1,1,1,1,1,80\nb,L2,1,1,2,0,90\nc,L1,2,2,1,1,70\nd,L2,2,2,2,0,\n"), trial());
+        qint64 trait = 0;
+        for (const Trait &t : db.traits()) {
+            if (t.code == u"GY_BUAC"_s)
+                trait = t.id;
+        }
+        db.setOutlier(3, trait, true);
+        int outliers = 0;
+        const QList<ChartRecord> records = db.chartRecords({1}, {trait}, &outliers);
+        QCOMPARE(records.size(), 4);
+        QCOMPARE(outliers, 1);
+        QCOMPARE(*records[0].values.find(trait), 80.0);
+        QVERIFY(records[0].check);
+        QVERIFY(records[2].values.isEmpty()); // outlier
+        QVERIFY(records[3].values.isEmpty()); // blank
+        QCOMPARE(groupName(records[2], GroupBy::Rep), u"Rep 2"_s);
+        QCOMPARE(groupName(records[0], GroupBy::Block), u"(not recorded)"_s);
+        QCOMPARE(groupName(records[0], GroupBy::Check), u"Checks"_s);
+        QCOMPARE(groupName(records[1], GroupBy::Trial), u"T1"_s);
+        QVERIFY(db.chartRecords({}, {trait}).isEmpty());
+        QVERIFY(db.chartRecords({1}, {trait + 1})[0].values.isEmpty()); // only the traits asked for
+        const QList<Trait> measured = db.measuredTraits({1});
+        QVERIFY(measured.size() == 1 && measured[0].id == trait);
+        const Analysis some = db.analyse({1}, {trait}), none = db.analyse({1}, {trait + 1});
+        QVERIFY(some.traits.size() == 1 && some.outliers == 1 && some.fits[0].count == 2);
+        QVERIFY(none.traits.isEmpty() && none.entries.size() == 2);
+    }
+
+    void labels()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const Table file = readTable(QStringLiteral(TEST_DATA "/t3_trials.xls"));
+        db.importPlots(applyTemplate(file, suggestTemplate(file.columns, db.traits())), u"t3"_s, {});
+        const Table data = db.labelData(1);
+        QCOMPARE(data.rows.size(), 8);
+        QCOMPARE(data.at(0, u"plot_barcode"_s).toString(), u"YT24_Davis-101"_s);
+        QCOMPARE(data.at(0, u"seedlot_name"_s).toString(), u"LOT-1"_s);
+
+        LabelDesign design = LabelDesign::standard();
+        design.lines << LabelLine{u"Lot {seedlot_name} \"#x\" \\ {nothing}"_s};
+        QCOMPARE(unknownFields(design, data.columns), QStringList{u"nothing"_s});
+        QCOMPARE(LabelDesign::fromJson(design.toJson()).toJson(), design.toJson());
+        for (LabelDesign size : labelSizes()) {
+            size.qrSize = size.metric ? 5 : 0.2;
+            size.check();
+            const double width = size.width;
+            size.setMetric(!size.metric);
+            size.check();
+            size.setMetric(!size.metric);
+            QVERIFY(std::abs(size.width - width) < 1e-9);
+        }
+        LabelDesign wide = design;
+        wide.columns = 4;
+        QVERIFY_THROWS_EXCEPTION(Error, wide.check());
+
+        // Margins on each side, and designs from before there were four
+        QJsonObject old = design.toJson();
+        for (const QString &name : {u"insetTop"_s, u"insetBottom"_s, u"insetLeft"_s, u"insetRight"_s, u"barWidth"_s})
+            old.remove(name);
+        old.insert(u"padding"_s, 0.1);
+        const LabelDesign before = LabelDesign::fromJson(old);
+        QCOMPARE(before.insetTop, 0.1);
+        QCOMPARE(before.insetRight, 0.1);
+        QCOMPARE(before.barWidth, 0.0);
+        LabelDesign margins = design;
+        margins.bars = true;
+        margins.qr = false;
+        margins.insetLeft = 0.5;
+        margins.insetRight = 0.125;
+        margins.barWidth = 2;
+        margins.check();
+        margins.setMetric(true);
+        QVERIFY(std::abs(margins.insetLeft - 12.7) < 1e-9 && std::abs(margins.barWidth - 50.8) < 1e-9);
+        margins.check();
+        QVERIFY(std::abs(thinnestBar(margins, u"AB"_s) - 50.8 / 57) < 1e-9);
+        QVERIFY(std::abs(thinnestBar(margins, u"1234"_s) - 50.8 / 57) < 1e-9);
+        const QString text = labelScript(margins, u"T1"_s, u"x_data.csv"_s, 1, 0);
+        QVERIFY(text.contains(u"#let inset-left = 12.7mm\n"_s) && text.contains(u"#let bar-width = 50.8mm\n"_s));
+        margins.barWidth = 51.5;
+        QVERIFY_THROWS_EXCEPTION(Error, margins.check());
+        margins.barWidth = 0;
+        margins.insetTop = 20;
+        QVERIFY_THROWS_EXCEPTION(Error, margins.check());
+
+        // Positions of the codes; the text gets the space that is left
+        LabelDesign places; // 2.625 x 1 in, margins 0.06
+        places.lines = design.lines;
+        const auto near = [](double a, double b) { return std::abs(a - b) < 1e-6; };
+        LabelLayout l = places.layout();
+        QVERIFY(near(l.qr.right(), 2.565) && near(l.qr.top(), 0.06) && l.bars.isNull());
+        QVERIFY(near(l.text.left(), 0.06) && near(l.text.right(), 1.965 - 3.0 / 72) && near(l.text.bottom(), 0.94));
+        places.qrPlace = {0, 2, 0.1, -0.05};
+        l = places.layout();
+        QVERIFY(near(l.qr.left(), 0.16) && near(l.qr.bottom(), 0.89) && l.text.left() > l.qr.right());
+        QCOMPARE(LabelDesign::fromJson(places.toJson()).toJson(), places.toJson());
+        places.check();
+        places.qrPlace.moveRight = -0.1;
+        QVERIFY_THROWS_EXCEPTION(Error, places.check());
+        places.bars = true;
+        places.qrSize = 0.4;
+        for (int qr = 0; qr < 9; ++qr) {
+            for (int bars = 0; bars < 9; ++bars) {
+                places.qrPlace = {qr % 3, qr / 3};
+                places.barPlace = {bars % 3, bars / 3};
+                places.barWidth = bars == 4 ? 1 : 0;
+                l = places.layout();
+                QVERIFY(!l.text.intersects(l.qr) && !l.text.intersects(l.bars));
+                if (bars / 3 != 1) { // bars in the middle leave too little space above and below
+                    places.check();
+                    QVERIFY(!l.text.isEmpty());
+                }
+            }
+        }
+        places.qrPlace = {1, 0, 0, 0.3};
+        places.barPlace = {1, 2};
+        QVERIFY_THROWS_EXCEPTION(Error, places.check()); // on top of each other
+
+        // A chosen place for the text
+        LabelDesign texts; // QR code 0.6 at the top right
+        texts.lines = design.lines;
+        texts.textAuto = false;
+        l = texts.layout();
+        QVERIFY(near(l.textAnchor.x(), 0.06) && near(l.textAnchor.y(), 0.06));
+        texts.textPlace = {2, 0, -0.2, 0.1};
+        l = texts.layout();
+        QVERIFY(near(l.textAnchor.x(), 1.965 - 3.0 / 72 - 0.2) && near(l.textAnchor.y(), 0.16));
+        QVERIFY(!l.text.intersects(l.qr));
+        texts.textPlace = {0, 2, -5, 5}; // stays between the margins
+        l = texts.layout();
+        QVERIFY(near(l.textAnchor.x(), 0.06) && near(l.textAnchor.y(), 0.94));
+        texts.textWidth = 1;
+        QCOMPARE(LabelDesign::fromJson(texts.toJson()).toJson(), texts.toJson());
+        QVERIFY(labelScript(texts, u"T1"_s, u"x.csv"_s, 1, 0).contains(u"across: 0%, down: 100%, width: 1in)"_s));
+        texts.textAuto = true;
+        QVERIFY(near(texts.layout().text.width(), 1));
+
+        const LabelFiles files(design, u"T1"_s, data, m_dir.filePath(u"my labels.pdf"_s), 2, 3);
+        QVERIFY(files.changedFiles().isEmpty());
+        if (QStandardPaths::findExecutable(u"typst"_s).isEmpty())
+            QSKIP("typst is not installed");
+        files.write();
+        QFile pdf(files.pdf);
+        QVERIFY(pdf.open(QIODevice::ReadOnly) && pdf.read(5) == "%PDF-");
+        QVERIFY(files.changedFiles().isEmpty());
+        QFile script(files.script);
+        QVERIFY(script.open(QIODevice::Append) && script.write("// mine\n") > 0);
+        script.close();
+        QCOMPARE(files.changedFiles(), QStringList{files.script});
+    }
+
+    void smallRules()
+    {
+        QCOMPARE(nextGeneration(u"F4"_s), u"F5"_s);
+        QCOMPARE(nextGeneration(u"BC1F1"_s), u"BC1F2"_s);
+        QCOMPARE(nextGeneration(u"F5:6"_s), u"F5:6"_s);
+        QCOMPARE(matchAllele(u"T:T"_s, u"T"_s), MarkerMatch::Favorable);
+        QCOMPARE(matchAllele(u"T/C"_s, u"T"_s), MarkerMatch::Mixed);
+        QCOMPARE(matchAllele(u"-"_s, u"+"_s), MarkerMatch::Unfavorable);
+        QCOMPARE(matchAllele(u"T"_s, {}), MarkerMatch::Unknown);
+    }
+
+    void manualSql()
+    {
+        QTemporaryDir dir;
+        Database db(dir.filePath(u"a.sqlite"_s));
+        const auto go = [] { return true; };
+        const auto never = [](const Database::ManualRun &) -> bool { throw Error(u"asked"_s); };
+        const auto lines = [&] { return db.designations().size(); };
+        const auto fails = [&](const QString &sql, const QString &message) {
+            try {
+                db.runManually(sql, go, [](const Database::ManualRun &) { return true; });
+            } catch (const Error &e) {
+                if (!e.message().contains(message))
+                    qWarning() << sql << e.message();
+                return e.message().contains(message);
+            }
+            return false;
+        };
+        const QString backups = dir.filePath(u"Backups"_s);
+
+        // Reading asks nothing and saves nothing.
+        Database::ManualRun run = db.runManually(u"SELECT 1 AS a; WITH x AS (SELECT 'q;' AS b, 2.5, NULL) SELECT * FROM x -- c"_s, go, never);
+        QVERIFY(run.commands == 2 && !run.changes && run.canReadAgain && run.columns.size() == 3);
+        QCOMPARE(run.rows, (Rows{{u"q;"_s, 2.5, QVariant()}}));
+        QVERIFY(!QFileInfo::exists(backups));
+
+        // Changes are undone or kept as a whole.
+        const QString add = u"INSERT INTO germplasm (designation) VALUES ('M1'), ('M2'); SELECT designation FROM germplasm"_s;
+        run = db.runManually(add, go, [&](const Database::ManualRun &r) {
+            bool blocked = false;
+            try { db.designations(); } catch (const Error &) { blocked = true; } // nothing slips into the transaction
+            return !(r.changedRows == 2 && r.structure.isEmpty() && r.rows.size() == 2 && blocked);
+        });
+        QVERIFY(run.changes && !run.kept && lines() == 0);
+        QVERIFY(QFileInfo::exists(run.backup));
+        run = db.runManually(add, go, [](const Database::ManualRun &) { return true; });
+        QVERIFY(run.kept && run.backup.isEmpty() && lines() == 2);
+        QCOMPARE(rowsOf([&](const RowSink &sink) { db.history(sink, u"M1"_s); }).size(), 1);
+
+        // An error undoes the commands before it.
+        QVERIFY(fails(u"DELETE FROM germplasm; SELECT * FROM missing"_s, u"Command 2 of 2: no such table"_s));
+        QVERIFY(fails(u"DELETE FROM germplasm; COMMIT"_s, u"COMMIT is not needed"_s));
+        QVERIFY(fails(u"PRAGMA foreign_keys = OFF"_s, u"setting"_s));
+        QVERIFY(fails(u"PRAGMA user_version(9)"_s, u"setting"_s));
+        QVERIFY(fails(u" /* nothing */ ; "_s, u"Type an SQL"_s));
+        QCOMPARE(lines(), 2);
+        QCOMPARE(db.runManually(u"PRAGMA table_info(plots)"_s, go, never).columns.first(), u"cid"_s);
+
+        // Removing a table is reported.
+        run = db.runManually(u"DROP TABLE media_files; CREATE TABLE mine (a)"_s, go, [](const Database::ManualRun &) { return false; });
+        QVERIFY(run.structure.contains(u"table media_files (removed)"_s) && !run.structure.join(u' ').contains(u"mine"_s));
+        QCOMPARE(db.runManually(u"SELECT * FROM media_files"_s, go, never).rows.size(), 0);
+
+        // The text for a repeated reading cannot change anything, and the program can write afterwards.
+        try { db.readManually(u"DELETE FROM germplasm"_s, go, [](const QVariantList &) {}); QFAIL("changed"); } catch (const Error &) {}
+        QVERIFY(db.save(u"germplasm"_s, 0, {{u"designation"_s, u"M3"_s}}) > 0);
+        QCOMPARE(lines(), 3);
+
+        // Long commands can be stopped, also before they give a row.
+        const QString numbers = u"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n%1) "_s;
+        for (const QString &sql : {numbers.arg(QString()) + u"SELECT count(*) FROM n"_s,
+                                   u"DELETE FROM germplasm; "_s + numbers.arg(QString()) + u"SELECT max(i) FROM n"_s}) {
+            int calls = 0;
+            try {
+                db.runManually(sql, [&] { return ++calls < 5; }, [](const Database::ManualRun &) { return true; });
+                QFAIL("not stopped");
+            } catch (const Error &e) {
+                QVERIFY(e.message().contains(u"Stopped."_s));
+            }
+        }
+        QCOMPARE(lines(), 3);
+        run = db.runManually(numbers.arg(u" WHERE i < 20000"_s) + u"SELECT i FROM n"_s, go, never);
+        QVERIFY(run.moreRows && run.rows.size() == Database::rowLimit);
+        QCOMPARE(rowsOf([&](const RowSink &sink) { db.readManually(run.lastQuery, go, sink); }).size(), 20000);
+    }
+
+    void sqlLog()
+    {
+        const QString trigger = u"CREATE TRIGGER t AFTER INSERT ON a BEGIN UPDATE a SET x = 1; DELETE FROM b; END"_s;
+        QCOMPARE(splitSql(trigger + u"; SELECT 1"_s), (QStringList{trigger, u"SELECT 1"_s}));
+        QCOMPARE(sqlWithValues(u"SELECT '?', ?, ?, ?, ?"_s, {u"O'Brien?"_s, 5, 2.5, QVariant()}),
+                 u"SELECT '?', 'O''Brien?', 5, 2.5, NULL"_s);
+        QCOMPARE(tidySql(u"\n    SELECT 1\n      FROM a\n  "_s), u"SELECT 1\n  FROM a"_s);
+        QVERIFY(isReadingSql(u"with a as (select 1) select 1"_s) && !isReadingSql(u"WITH a AS (SELECT 1) DELETE FROM b"_s));
+
+        QTemporaryDir dir;
+        Database db(dir.filePath(u"a.sqlite"_s));
+        db.sqlLog().clear();
+        QVERIFY(db.sqlLog().records().empty());
+        const qint64 id = db.save(u"germplasm"_s, 0, {{u"designation"_s, u"It's"_s}});
+        db.deriveLines({id}, 50, u"F2"_s, u"F2"_s);
+        const auto &records = db.sqlLog().records();
+        const auto find = [&](const QString &start, qint64 times) {
+            return std::any_of(records.cbegin(), records.cend(), [&](const SqlRecord &r) {
+                return r.sql.simplified().startsWith(start) && r.times == times && r.error.isEmpty();
+            });
+        };
+        QCOMPARE(records[0].rows, -1); // BEGIN
+        db.runManually(u"UPDATE germplasm SET notes = 'a'"_s, [] { return true; }, [](const Database::ManualRun &) { return true; });
+        QVERIFY(std::any_of(records.cbegin(), records.cend(), [](const SqlRecord &r) { return r.byUser && r.rows == 51; }));
+        QVERIFY(find(u"BEGIN"_s, 1) && find(u"COMMIT"_s, 1) && find(u"INSERT INTO germplasm"_s, 1));
+        QVERIFY(find(u"INSERT INTO germplasm"_s, 50)); // one entry for the same command
+        QVERIFY(records.size() < 40);
+        db.sqlLog().clear();
+        for (int i = 0; i < 6000; ++i)
+            db.nextCrossCode();
+        QCOMPARE(records.size(), SqlLog::limit);
+        QVERIFY(records.back().rows >= 0);
+    }
+};
+
+QTEST_GUILESS_MAIN(TestCore)
+#include "test_core.moc"

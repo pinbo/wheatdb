@@ -1,0 +1,273 @@
+#pragma once
+
+#include "chartdata.h"
+#include "design.h"
+#include "pedigree.h"
+#include "sql.h"
+#include "statistics.h"
+#include "tablereader.h"
+
+#include <QHash>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QVariantList>
+#include <QVariantMap>
+
+#include <functional>
+
+struct CrossRecord {
+    QString crossCode;
+    QString female;
+    QString male;
+    QString crossType;
+    QString resultingDesignation;
+    QString filialGeneration = QStringLiteral("F1");
+    QString backcrossGeneration;
+    int seedsHarvested = 0;
+    QString notes;
+};
+
+struct TrialInfo {
+    QString code;
+    QString name;
+    int harvestYear = 0;
+    QString season;
+    QString type;
+    QString locationCode;
+    QString locationName;
+    QString environment = QStringLiteral("Field");
+};
+
+using Rows = QList<QVariantList>;
+
+struct Trait {
+    qint64 id = 0;
+    QString code;
+    QString name;
+    QString unit;
+    bool isText = false;
+    QVariant min;
+    QVariant max;
+    double weight = 0; // in the selection index
+    QString ontologyId; // in T3/BreedBase, such as CO_321:0001218
+
+    bool outOfRange(double value) const;
+};
+
+struct ObservedValue {
+    QVariant value;
+    bool outlier = false;
+};
+
+// All plots of a trial with their current trait values.
+struct TrialGrid {
+    // plot id, barcode, entry, designation, pedigree, check, rep, block, range, pass, plot number
+    Rows plots;
+    QStringList extraColumns;           // kept from imported files
+    QHash<qint64, QVariantMap> extras; // their values, by plot id
+    QList<Trait> traits; // those with data in this trial
+    QHash<std::pair<qint64, qint64>, ObservedValue> values; // key: plot id, trait id
+};
+
+struct AnalysisEntry {
+    qint64 germplasmId = 0;
+    QString designation;
+    QString stage;
+    bool check = false;
+    int plots = 0;
+    QString species;
+    QList<double> means; // one per trait, NaN if not measured
+};
+
+struct Analysis {
+    QList<Trait> traits;
+    QList<Fit> fits; // one per trait
+    QList<AnalysisEntry> entries;
+    QStringList notes;
+    int outliers = 0; // values left out
+};
+
+// Sum of weight x standardised mean, NaN where a weighted trait is missing.
+QList<double> selectionIndex(const Analysis &analysis);
+
+// "F4" -> "F5", "BC1F1" -> "BC1F2", "DH0" -> "DH1". Unknown forms are returned unchanged.
+QString nextGeneration(const QString &generation);
+
+enum class MarkerMatch { Unknown, Unfavorable, Mixed, Favorable };
+MarkerMatch matchAllele(const QString &call, const QString &favorable);
+
+QString buildPedigree(const QString &female, const QString &male, const QString &crossType,
+                      const QString &backcrossGeneration = {});
+
+class Database {
+public:
+    static QString defaultPath();
+
+    // Opens the database, creating it with the standard traits and markers if needed.
+    explicit Database(const QString &path = defaultPath());
+    // Switch to another file. If that fails, the current database stays open.
+    void openExisting(const QString &path);
+    void createNew(const QString &path);
+    void saveAs(const QString &path); // copies everything, then works in the copy
+    ~Database();
+    Database(const Database &) = delete;
+    Database &operator=(const Database &) = delete;
+
+    QString path() const { return m_path; }
+
+    void applySchema();
+    QString backup(); // returns the path of the copy
+
+    QString recordCross(const CrossRecord &cross); // returns the pedigree
+    int importFieldBook(const QString &file, const TrialInfo &trial, QStringList *warnings = nullptr);
+    // Imports a table with the column names of importFields(), and traits by code. With an id, all rows go
+    // into that trial; otherwise into the trials named in the table, or in defaults. Existing plots are updated.
+    struct ImportResult {
+        int plots = 0;
+        QStringList trials;
+    };
+    ImportResult importPlots(const Table &table, const QString &source, const TrialInfo &defaults, qint64 intoTrial = 0,
+                             QStringList *warnings = nullptr);
+    // Imports a table with the column names of accessionFields(). Lines that are in the database get the
+    // values they do not have yet; with overwrite, values in the file replace different ones as well.
+    // Blank cells never change anything.
+    struct AccessionResult {
+        int added = 0;
+        int existing = 0;
+        int updated = 0;         // of the existing ones
+        QStringList differences; // values that overwrite replaces and a merge keeps
+    };
+    AccessionResult importAccessions(const Table &table, const QString &source, bool overwrite,
+                                     QStringList *warnings = nullptr);
+    AccessionResult compareAccessions(const Table &table); // the same without changing anything
+    // Imports trait values (columns named by trait code) into the plots with these barcodes, in any trial.
+    // New traits are added first. Rows with an unknown plot are skipped.
+    struct PhenotypeResult {
+        int plots = 0;
+        int values = 0;
+        int skipped = 0;
+        QStringList trials;
+    };
+    PhenotypeResult importPhenotypes(const Table &table, const QString &source, const QList<QVariantMap> &newTraits,
+                                     QStringList *warnings = nullptr);
+    struct PlotPlace {
+        qint64 id = 0;
+        QString trial;
+    };
+    QHash<QString, PlotPlace> plotPlaces(); // by barcode
+    int importKasp(const QString &file, QStringList *warnings = nullptr);
+    enum class PlotOrder { Field, PlotNumber, Entry };
+    Table labelData(qint64 trialId, PlotOrder order = PlotOrder::Field); // everything a label can show
+
+    // Lists for the tables. The first value of each row is the record id.
+    // The long ones pass on every matching row, one at a time.
+    void germplasm(const RowSink &sink, const QString &search, const QString &stage = {}, const QString &status = {});
+    void crosses(const RowSink &sink, const QString &search);
+    void inventory(const RowSink &sink, const QString &search, bool hideDepleted);
+    void markerCalls(const RowSink &sink, const QString &search); // sorted by line
+    void history(const RowSink &sink, const QString &search);
+    Rows germplasm(const QString &search, const QString &stage = {}, const QString &status = {});
+    Rows markersCalled(const QString &search); // name and favorable allele of the markers in markerCalls
+    Rows trials();
+    Rows locations();
+    Rows locationList(); // as shown in the Locations tab
+    Rows traitList();
+    Rows markerList();
+
+    // Everything about one line.
+    Rows progeny(qint64 germplasmId);
+    Rows performance(qint64 germplasmId);
+    Rows genotypes(qint64 germplasmId);
+    Rows seedOf(qint64 germplasmId);
+    Rows seedTransactions(qint64 seedLotId);
+
+    QStringList designations();
+    QList<Trait> traits();
+    qint64 germplasmId(const QString &designation); // 0 if there is none
+    PedigreeGraph pedigrees();
+    QList<qint64> entriesOf(qint64 trialId);
+    QString nextCrossCode();
+    QString nextLotBarcode();
+
+    // Generic editing. An id of 0 inserts. Every change goes to the history.
+    QVariantMap record(const QString &table, qint64 id);
+    qint64 save(const QString &table, qint64 id, const QVariantMap &values);
+    void remove(const QString &table, qint64 id);
+
+    qint64 saveLocation(qint64 id, QVariantMap values);
+    int importLocations(const QString &file); // new and updated locations
+    void setStage(const QList<qint64> &germplasmIds, const QString &stage, const QString &status);
+    int deriveLines(const QList<qint64> &parentIds, int perParent, const QString &generation,
+                    const QString &stage);
+
+    qint64 createTrial(const TrialInfo &trial, const DesignSpec &design,
+                       const QList<qint64> &entryIds);
+    TrialInfo trialInfo(qint64 trialId);
+    TrialGrid trialGrid(qint64 trialId);
+    void setObservation(qint64 plotId, qint64 traitId, const QString &text);
+    void setOutlier(qint64 plotId, qint64 traitId, bool outlier);
+
+    // Of all traits, or only of those given.
+    Analysis analyse(const QList<qint64> &trialIds, const QList<qint64> &traitIds = {});
+    QList<Trait> measuredTraits(const QList<qint64> &trialIds); // numeric, with values in these trials
+    // Plots with their numeric values of these traits. Values marked as outliers are left out and counted.
+    QList<ChartRecord> chartRecords(const QList<qint64> &trialIds, const QList<qint64> &traitIds, int *outliers = nullptr);
+
+    qint64 addSeedLot(const QVariantMap &values, double weight);
+    void adjustSeed(qint64 seedLotId, double change, const QString &reason);
+
+    SqlLog &sqlLog() { return m_log; }
+    Rows tableColumns(); // table, column and type
+
+    // Commands typed by the user. Reading needs nothing else. From the first command that changes something,
+    // the rest runs in a transaction, and keep decides whether the changes stay. Before the first change
+    // after opening a database, a backup is saved. Everything is undone after an error.
+    struct ManualRun {
+        QString lastQuery;      // the last command that gave rows
+        QStringList columns;    // and its result
+        Rows rows;              // at most rowLimit
+        bool moreRows = false;
+        bool canReadAgain = false; // with readManually, as nothing was changed
+        int commands = 0; // run
+        qint64 changedRows = 0; // including those changed by triggers and links between tables
+        QStringList structure;  // tables and other objects removed or changed
+        bool changes = false;
+        bool kept = false;
+        QString backup;         // if one was saved
+        double ms = 0;
+    };
+    static constexpr qsizetype rowLimit = 5000;
+    using KeepGoing = std::function<bool()>; // called often, false stops the command
+    ManualRun runManually(const QString &script, const KeepGoing &keepGoing,
+                          const std::function<bool(const ManualRun &)> &keep);
+    void readManually(const QString &sql, const KeepGoing &keepGoing, const RowSink &sink); // cannot change anything
+
+private:
+    // Returns the columns. Stops reading when sink returns false.
+    QStringList manualStep(const QString &sql, const KeepGoing &keepGoing,
+                           const std::function<bool(const QVariantList &)> &sink);
+    QHash<QString, QString> structure(); // commands that made the tables and other objects, by name
+    static QVariantList rowOf(const QSqlQuery &query, int columns);
+    QSqlQuery run(const QString &sql, const QVariantList &values = {}, qint64 *logged = nullptr);
+    QVariant scalar(const QString &sql, const QVariantList &values = {});
+    Rows select(const QString &sql, const QVariantList &values = {});
+    void each(const QString &sql, const QVariantList &values, const RowSink &sink);
+    void transaction(const std::function<void()> &body); // may be nested
+    enum class Mode { OpenOrCreate, Existing, New };
+    void open(const QString &path, Mode mode);
+    void migrate(bool existing);
+    void log(const QString &action, const QString &item, const QString &details = {});
+    int storeValues(qint64 plotId, const Table &table, qsizetype row, const QList<Trait> &traits, bool firstRow,
+                    QStringList *warnings);
+    AccessionResult readAccessions(const Table &table, bool overwrite, bool write, QStringList *warnings);
+    QVariant findOrAddLocation(const QString &name, QStringList *warnings);
+    QVariant locationId(const QString &code, const QString &name, const QString &environment);
+
+    QString m_path;
+    QString m_connection;
+    QSqlDatabase m_db;
+    bool m_inTransaction = false;
+    bool m_waiting = false; // a command typed by the user is running, or waits for an answer
+    QString m_backedUp;     // path of the database backed up before a change by hand
+    SqlLog m_log;
+};

@@ -1,0 +1,96 @@
+#pragma once
+
+#include "pages.h"
+
+#include <QDialog>
+
+class QListWidget;
+class QSpinBox;
+class QStackedWidget;
+class QTableWidget;
+class QTableWidgetItem;
+
+// Plans a trial: details, entries and checks, design and layout.
+class TrialDesignDialog : public QDialog {
+    Q_OBJECT
+public:
+    TrialDesignDialog(Database &db, const QList<qint64> &selected, QWidget *parent);
+    TrialInfo trial() const;
+    DesignSpec design() const;
+    QList<qint64> entries() const;
+    void accept() override;
+
+private:
+    void updateSummary();
+    void filter(const QString &text);
+
+    QLineEdit *m_code;
+    QLineEdit *m_name;
+    QSpinBox *m_year;
+    QLineEdit *m_season;
+    QComboBox *m_type;
+    QComboBox *m_location;
+    QComboBox *m_design;
+    QSpinBox *m_reps;
+    QSpinBox *m_blocks;
+    QSpinBox *m_blockSize;
+    QSpinBox *m_plotsPerRange;
+    QCheckBox *m_serpentine;
+    QSpinBox *m_seed;
+    QTableWidget *m_lines;
+    QLabel *m_summary;
+};
+
+class TrialsPage : public Page {
+    Q_OBJECT
+public:
+    explicit TrialsPage(Database &db);
+    void refresh() override;
+    void newTrial(const QList<qint64> &germplasmIds);
+    void importTrial(bool intoSelected);
+    void importPhenotypes();
+
+private:
+    qint64 trialId() const;
+    QString trialCode() const;
+    void loadGrid();
+    void drawMap();
+    void saveCell(QTableWidgetItem *item);
+    void showCellMenu(const QPoint &position);
+    void addTraitColumn();
+    void editTrial();
+    void deleteTrial();
+    void printLabels();
+    void exportFieldBook();
+
+    QComboBox *m_trials;
+    QLabel *m_info;
+    QCheckBox *m_showMap;
+    QComboBox *m_mapTrait;
+    QStackedWidget *m_views;
+    DataTable *m_table;
+    QTableWidget *m_map;
+    TrialGrid m_grid;
+    QList<Trait> m_columns; // traits shown in the table
+    QHash<qint64, QList<qint64>> m_extraTraits; // empty columns added by the user, per trial
+};
+
+class AnalysisPage : public Page {
+    Q_OBJECT
+public:
+    explicit AnalysisPage(Database &db);
+    void refresh() override;
+
+signals:
+    void newTrialRequested(const QList<qint64> &germplasmIds);
+
+private:
+    void analyse();
+    void advance();
+
+    QListWidget *m_trials;
+    QCheckBox *m_percent;
+    DataTable *m_entries;
+    DataTable *m_traits;
+    QLabel *m_notes;
+};

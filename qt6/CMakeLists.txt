@@ -1,0 +1,101 @@
+cmake_minimum_required(VERSION 3.21)
+project(WheatDB VERSION 2.6.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Sql Widgets)
+# QZipReader (used to open .xlsx) is private API: in QtCore since 6.6, QtGui before.
+set(QT_NO_PRIVATE_MODULE_WARNING ON)
+find_package(Qt6 QUIET OPTIONAL_COMPONENTS CorePrivate GuiPrivate)
+qt_standard_project_setup()
+
+# Everything except the GUI, shared by the application and the tests.
+qt_add_library(wheatcore STATIC
+    src/database.cpp src/database.h
+    src/breeding.cpp
+    src/chartdata.cpp src/chartdata.h
+    src/design.cpp src/design.h
+    src/filter.cpp src/filter.h
+    src/labels.cpp src/labels.h
+    src/manualsql.cpp
+    src/pedigree.cpp src/pedigree.h
+    src/settings.cpp src/settings.h
+    src/sql.cpp src/sql.h
+    src/statistics.cpp src/statistics.h
+    src/tablereader.cpp src/tablereader.h
+    src/trialimport.cpp src/trialimport.h
+    src/xlsreader.cpp src/xlsreader.h
+)
+target_include_directories(wheatcore PUBLIC src)
+target_link_libraries(wheatcore
+    PUBLIC Qt6::Core Qt6::Sql
+    PRIVATE Qt6::CorePrivate Qt6::GuiPrivate)
+
+# To stop a long query, SQLite is called directly. That needs the library the Qt driver uses, which is the
+# one of the system on macOS. Elsewhere, only the reading of rows can be stopped.
+if(APPLE)
+    target_link_libraries(wheatcore PRIVATE sqlite3)
+    target_compile_definitions(wheatcore PRIVATE HAVE_SYSTEM_SQLITE)
+endif()
+
+# The first version of the database, and the upgrades applied on top of it, in order.
+qt_add_resources(wheatcore "assets" PREFIX "/" FILES schema.sql)
+qt_add_resources(wheatcore "migrations" PREFIX "/" FILES migrations/001.sql migrations/002.sql migrations/003.sql
+    migrations/004.sql)
+
+qt_add_executable(WheatDB
+    src/main.cpp
+    src/chartspage.cpp src/chartspage.h
+    src/chartview.cpp src/chartview.h
+    src/columnimport.cpp src/columnimport.h
+    src/dialogs.cpp src/dialogs.h
+    src/importdialog.cpp src/importdialog.h
+    src/labeldialog.cpp src/labeldialog.h
+    src/mainwindow.cpp src/mainwindow.h
+    src/pages.cpp src/pages.h
+    src/pedigreepage.cpp src/pedigreepage.h
+    src/sqlpage.cpp src/sqlpage.h
+    src/trialpages.cpp src/trialpages.h
+    src/widgets.cpp src/widgets.h
+    icon/wheatdb.icns
+)
+set_source_files_properties(icon/wheatdb.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+qt_add_resources(WheatDB "icon" PREFIX "/" FILES icon/wheatdb.png)
+target_link_libraries(WheatDB PRIVATE wheatcore Qt6::Widgets)
+set_target_properties(WheatDB PROPERTIES
+    MACOSX_BUNDLE ON
+    MACOSX_BUNDLE_BUNDLE_NAME "WheatDB"
+    MACOSX_BUNDLE_ICON_FILE "wheatdb.icns"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "org.wheatdb.app"
+    MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+    WIN32_EXECUTABLE ON
+)
+
+include(GNUInstallDirs)
+install(TARGETS WheatDB
+    BUNDLE DESTINATION .
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+qt_generate_deploy_app_script(TARGET WheatDB
+    OUTPUT_SCRIPT deploy_script
+    NO_UNSUPPORTED_PLATFORM_ERROR)
+install(SCRIPT ${deploy_script})
+
+include(CTest)
+if(BUILD_TESTING)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    qt_add_executable(test_core tests/test_core.cpp)
+    set_target_properties(test_core PROPERTIES MACOSX_BUNDLE OFF)
+    target_compile_definitions(test_core PRIVATE SCHEMA_FILE="${CMAKE_CURRENT_SOURCE_DIR}/schema.sql"
+        TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    target_link_libraries(test_core PRIVATE wheatcore Qt6::Test)
+    add_test(NAME core COMMAND test_core)
+    qt_add_executable(test_table tests/test_table.cpp src/widgets.cpp src/widgets.h)
+    set_target_properties(test_table PROPERTIES MACOSX_BUNDLE OFF)
+    target_link_libraries(test_table PRIVATE wheatcore Qt6::Widgets Qt6::Test)
+    add_test(NAME table COMMAND test_table -platform offscreen)
+endif()

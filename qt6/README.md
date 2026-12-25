@@ -1,0 +1,195 @@
+# WheatDB user guide
+
+Desktop database for a wheat breeding program.
+
+## Database files
+
+The default database is `~/BreedingDB/master_wheat.sqlite`. The **Database** button (or the File menu) can:
+
+- *New Database*: start an empty one, with the standard traits and markers.
+- *Open Database* / *Open Recent*: switch to another file. The app reopens the last one used.
+- *Save As*: copy everything to a new file or folder and continue there. The earlier file stays as it was.
+- *Back Up Now*: save a dated copy in the `Backups` folder next to the database.
+
+Existing files are never overwritten. To go back to a backup, open it and use *Save As*. Move a database
+with *Save As* rather than in Finder while the app is open.
+
+## Working with tables
+
+- **Filter**: type under a column header. Text matches anywhere; `tam | jagger` matches either; `=text` is
+  exact; `!=text` excludes. Numbers: `>80`, `<=95`, `80..95`. `=` finds blanks, `!=` finds filled cells.
+  Filters on several columns combine. *Export* writes only the rows that match.
+- **Long lists**: only the first rows are put on the screen (5,000, or fewer with very many markers), and the count
+  beside the search box says so. Filters, sorting and *Export* always cover every row in the database.
+- **Color scale**: right-click a column header. Choose green for high, green for low (disease, height), or
+  blue. The View menu colors all number columns at once. The scale runs over the rows on the screen, and leaves out
+  outliers and values outside the valid range. Choices are remembered.
+- **Sort**: click a column header.
+
+## Breeding cycle in the app
+
+1. **Germplasm**: add parents with *Add Line*. Mark cultivars used as checks with stage *Variety*.
+2. **Crosses**: *Record Cross* creates the F1 and its pedigree.
+3. **Germplasm**: select lines and click *Pedigree Tree* to see how they are related. Select the F1 (or any lines) and use *Derive Lines* to make selections. They keep
+   the pedigree and move one generation on.
+4. **Trials & Plots**: *New Trial* randomizes an RCBD, augmented, alpha-lattice or unreplicated
+   trial and lays it out in ranges and passes. Print barcode labels here.
+5. **Collect data**: use *Add Trait Column* for the traits to score, *Export Field Book*, fill in
+   the file, and read it back with *Import Data into This Trial*. Or type values into the table.
+   Red cells are outside the trait's valid range. Right-click a value to mark it as an outlier.
+6. **Analysis & Selection**: select one or more trials to get adjusted means, statistics and a
+   selection index. Select the best lines, then *Advance* them or start the *New Trial*.
+7. **Charts**: box plots, histograms, scatter plots, ranked means and trait correlations.
+8. **Seed Inventory**: record lots, and every gram taken out or put in.
+9. **Markers**: import KASP plates and view lines × markers, colored by favorable allele.
+10. **Traits**, **Locations**, **Marker List**: definitions used everywhere else.
+11. **History**: edits, imports and deletions, with old and new values for edits.
+12. **SQL**: the commands the program runs, and a place to run your own.
+
+## Pedigree trees
+
+The **Pedigree** tab draws all lines, one line, the lines selected in Germplasm, or the entries of a trial, and
+exports to PDF or PNG. Recorded parents are used where they exist; otherwise the pedigree text is read:
+`A / B`, `A / B // C`, `A/B//C/3/D`, brackets, `A*2 / B` and `2*A / B`. Lines are matched by name, ignoring
+upper and lower case, so spell a parent the same way everywhere (`TAM 112`, not `TAM112`).
+Names that contain a slash are read as crosses.
+
+## Charts
+
+Select one or more trials in the **Charts** tab, then the chart and the trait.
+
+- *Box plot*: plots by trial, location, year, rep, block, line, species, stage, or checks and entries. The box is the
+  middle half of the values (quartiles as in R), the line is the median, whiskers reach up to 1.5 box heights and
+  circles are values beyond them. *Show every value* adds the plots.
+- *Histogram*: number of plots or lines, together or one panel per group. *Bars* sets how many.
+- *Scatter plot*: two traits, with a trend line, r and P. Color by group and show names of checks or lines.
+- *Ranked line means*: best or lowest lines with checks, the mean and the LSD.
+- *Trait correlations*: Pearson r of all pairs of traits.
+
+*Line means* are the adjusted means of Analysis & Selection. Values marked as outliers are always left out. Point at a
+dot, box or bar for details. *Show the data as a table* gives the numbers behind the chart. *Save Picture* writes PNG
+or PDF, *Copy Picture* is for pasting into a document or slide.
+
+Only the traits in the chart are read into memory, so all trials of many years can be selected together.
+
+## SQL
+
+*Commands Run* in the **SQL** tab lists what the program sent to the database since it was started, newest first, with
+the number of rows and the time. The values are filled in, so a command can be run again: double-click it to copy it to
+the editor. In an import, the same command for many rows is one entry with the number of *Times* and the first values.
+Filter *Kind* by `change` to see only what was written. The list is not saved, but can be exported.
+
+To run your own commands, type them in the editor and click *Run* (Cmd+Return, or Ctrl+Return on Windows and Linux).
+Separate several with semicolons; select a part to run only that. Double-click a table or column on the left to insert
+its name.
+
+- Reading (`SELECT`) cannot change anything. The result can be filtered, sorted and exported like other tables.
+- Before a change is saved, the app shows how many rows it affects, and you choose *Keep Changes* or *Undo*. The
+  commands of one run are kept or undone together, and an error undoes them all.
+- A backup is saved before the first change of a session. Changes that are kept are listed in **History**.
+- Values are not checked as in the other tabs. Removing or altering the program's tables can make the file unusable;
+  the app warns about it.
+- `BEGIN`, `COMMIT` and similar commands are not needed, and settings (`PRAGMA name = value`) cannot be changed.
+- A command that takes longer than a second can be stopped.
+
+For example, the mean yield of each line over all trials:
+
+```sql
+SELECT g.designation, COUNT(*) AS plots, ROUND(AVG(o.value_numeric), 1) AS mean_yield
+FROM current_observations o
+JOIN plots p USING (plot_id)
+JOIN germplasm g USING (germplasm_id)
+JOIN traits t USING (trait_id)
+WHERE t.trait_name = 'Grain yield' AND o.is_outlier = 0
+GROUP BY g.designation
+ORDER BY mean_yield DESC;
+```
+
+Use `current_observations`, which has the latest value of each plot and trait, rather than `observations`.
+
+## How the analysis works
+
+- One trial: least squares with lines and blocks (rep × block) as fixed effects. Means are adjusted
+  for blocks. LSD uses the average replication, so it is approximate for unbalanced trials.
+- Several trials: the adjusted means of each trial are fitted with lines and trials as fixed
+  effects. Error is the line × trial interaction.
+- Heritability is 1 - 1/F on a line-mean basis, for the selected trials only.
+- Selection index: sum of index weight × standardized mean. Lines missing a weighted trait get none.
+- There is no spatial, mixed-model or genomic analysis. Export the data to R for those.
+
+## Rules for importing
+
+Locations: a `.csv` or `.xlsx` with the columns Name, Abbreviation, Country Code, Country Name, Program, Type,
+Latitude, Longitude, Altitude, NOAA Station ID. The first two are required. Rows with a known abbreviation
+update that location.
+
+Trials: see below. Marker data: a `.csv`, `.xlsx` or `.xls` with `designation`, `marker_name`, `allele_call`.
+
+## Importing trials from your own spreadsheets
+
+*Trials & Plots > Import Trial* reads `.xlsx`, `.xls` (Excel 97 or later) and `.csv` files with any column names.
+
+1. Choose the file. WheatDB finds the row with the column names and suggests what each column means.
+2. Correct the matches: plot barcode, designation, entry, plot number, rep, block, range (row), pass (column) and
+   so on. Trial details can come from columns too, so one file may hold several trials.
+3. For the other columns, choose a trait, *Keep* (shown with the plots, and available for labels) or *Leave out*.
+4. *Save as Template* remembers all this. Files that have the matched columns then use it automatically. An empty
+   template file is enough for this step.
+
+- Needed: designation, and a plot barcode or plot number. Barcodes must be unique in the whole database; without
+  one, *trial code-plot number* is used. Without an entry column, lines are numbered in the order they appear.
+- A location is found by its name or abbreviation, and added if it is new.
+- *Import Data into This Trial* adds results to the selected trial. The file then only needs the plot barcode or plot number, and
+  the traits. If it holds several trials, only the rows of the selected one are read.
+- Importing again replaces earlier imported values. Blank cells change nothing.
+- If any row has an error, nothing is imported.
+
+## T3 files: trials, accessions, phenotypes
+
+*File > Import* lists the three steps. Import the trials first. The other two can follow in any order, and again later.
+
+1. **Trials** (*Import Trial*): see the section above.
+2. **Accessions** (*Germplasm > Import Accessions*): species, synonyms, population, organization, variety, country,
+   accession number, pedigree, generation and notes. Other columns are kept as extra information. New accessions are
+   added. If some are in the database already, WheatDB asks what to do:
+   - *Merge* fills in blank fields and adds new synonyms. Values already in the database stay.
+   - *Overwrite* also replaces values that differ. The old ones are listed in the History tab.
+
+   Blank cells never change anything. WheatDB gives new lines the species *Triticum aestivum* and the type
+   *Breeding Line*; these count as blank.
+3. **Phenotypes** (*Trials & Plots > Import Phenotypes*): plots are found by plot name, in any trial. Each column goes
+   to a trait, or to a new one. T3 names such as `Grain yield - kg/ha|CO_321:0001218` are matched by ID, or by name if
+   the unit is the same, and otherwise a new trait is suggested. Values are never converted. Rows of unknown
+   plots are skipped and listed. Importing again replaces earlier imported values.
+
+The use of each column is remembered for the next file. If any row has an error, nothing is imported.
+
+## Labels
+
+*Trials & Plots > Labels* sets the label size (common Avery sheets and rolls, or any size in inches or mm), the
+text and the barcode, with a preview of the real result. Text lines can contain any field in braces, such as
+`Entry {entry_number} | Rep {rep}`, including the columns kept from your file. Parts between ` | ` are left out
+when their field is blank, and text that is too long is made smaller. *Save Design* keeps a layout for later.
+
+*Label margin* top, bottom, left and right is blank space inside each label; the page margins of a sheet are set
+separately. *Code 128 width* is the width of the whole barcode (0 = full width). A note appears when the bars become
+too thin for many scanners. The QR code and the Code 128 bars each have a *position* between the margins, and *Move
+right, down* shifts them from there (negative numbers go left or up). The text fills the largest space that is
+left, or choose a *text position*, shift and width; it stays between the margins and off the codes.
+
+*Create Labels* saves three files: `name.pdf`, `name.typ` (the Typst script, with its settings at the top) and
+`name_data.csv` (the data, which opens in Excel). To change something later, edit either file and run
+`typst compile name.typ`. In Excel, save the data as *CSV UTF-8*. Print at 100%, not "fit to page".
+
+## Build
+
+```bash
+cmake -S . -B build && cmake --build build -j8 && ctest --test-dir build
+```
+
+```bash
+cmake --install build --prefix dist
+```
+
+Requires Qt 6.5 or later. Labels need the `typst` program. Database upgrades are in `migrations/`
+and are applied when the app opens an older database, after an automatic backup.

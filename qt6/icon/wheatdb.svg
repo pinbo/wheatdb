@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3f9b63"/><stop offset="1" stop-color="#14532f"/></linearGradient>
+<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd866"/><stop offset="1" stop-color="#eda321"/></linearGradient>
+<linearGradient id="disk" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9dccf"/></linearGradient>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
+<path d="M272 736V798A240 66 0 0 0 752 798V736Z" fill="url(#disk)" stroke="#14532f" stroke-width="10"/>
+<ellipse cx="512" cy="736" rx="240" ry="66" fill="#f7fbf8" stroke="#14532f" stroke-width="10"/>
+<path d="M272 656V718A240 66 0 0 0 752 718V656Z" fill="url(#disk)" stroke="#14532f" stroke-width="10"/>
+<ellipse cx="512" cy="656" rx="240" ry="66" fill="#f7fbf8" stroke="#14532f" stroke-width="10"/>
+<path d="M272 576V638A240 66 0 0 0 752 638V576Z" fill="url(#disk)" stroke="#14532f" stroke-width="10"/>
+<ellipse cx="512" cy="576" rx="240" ry="66" fill="#f7fbf8" stroke="#14532f" stroke-width="10"/>
+<ellipse cx="512" cy="580" rx="62" ry="17" fill="#6b4a22"/>
+<path d="M512 580V330" stroke="#d9952a" stroke-width="20" stroke-linecap="round"/>
+<path d="M434 421L372 339" stroke="#ffdf86" stroke-width="9" stroke-linecap="round"/>
+<path d="M590 421L652 339" stroke="#ffdf86" stroke-width="9" stroke-linecap="round"/>
+<path d="M434 347L372 265" stroke="#ffdf86" stroke-width="9" stroke-linecap="round"/>
+<path d="M590 347L652 265" stroke="#ffdf86" stroke-width="9" stroke-linecap="round"/>
+<path d="M438 277L376 195" stroke="#ffdf86" stroke-width="9" stroke-linecap="round"/>
+<path d="M586 277L648 195" stroke="#ffdf86" stroke-width="9" stroke-linecap="round"/>
+<path d="M444 218L382 136" stroke="#ffdf86" stroke-width="9" stroke-linecap="round"/>
+<path d="M580 218L642 136" stroke="#ffdf86" stroke-width="9" stroke-linecap="round"/>
+<path d="M512 196L512 140" stroke="#ffdf86" stroke-width="9" stroke-linecap="round"/>
+<g transform="translate(512 306) rotate(0) scale(0.9)"><path d="M0 0C-46 -28 -46 -88 0 -132C46 -88 46 -28 0 0Z" fill="url(#gold)" stroke="#9a5f0c" stroke-width="7"/><path d="M0 -18V-96" stroke="#b97a17" stroke-width="7" stroke-linecap="round"/></g>
+<g transform="translate(506 304) rotate(-36) scale(0.88)"><path d="M0 0C-46 -28 -46 -88 0 -132C46 -88 46 -28 0 0Z" fill="url(#gold)" stroke="#9a5f0c" stroke-width="7"/><path d="M0 -18V-96" stroke="#b97a17" stroke-width="7" stroke-linecap="round"/></g>
+<g transform="translate(518 304) rotate(36) scale(0.88)"><path d="M0 0C-46 -28 -46 -88 0 -132C46 -88 46 -28 0 0Z" fill="url(#gold)" stroke="#9a5f0c" stroke-width="7"/><path d="M0 -18V-96" stroke="#b97a17" stroke-width="7" stroke-linecap="round"/></g>
+<g transform="translate(506 372) rotate(-36) scale(0.96)"><path d="M0 0C-46 -28 -46 -88 0 -132C46 -88 46 -28 0 0Z" fill="url(#gold)" stroke="#9a5f0c" stroke-width="7"/><path d="M0 -18V-96" stroke="#b97a17" stroke-width="7" stroke-linecap="round"/></g>
+<g transform="translate(518 372) rotate(36) scale(0.96)"><path d="M0 0C-46 -28 -46 -88 0 -132C46 -88 46 -28 0 0Z" fill="url(#gold)" stroke="#9a5f0c" stroke-width="7"/><path d="M0 -18V-96" stroke="#b97a17" stroke-width="7" stroke-linecap="round"/></g>
+<g transform="translate(506 446) rotate(-36) scale(1)"><path d="M0 0C-46 -28 -46 -88 0 -132C46 -88 46 -28 0 0Z" fill="url(#gold)" stroke="#9a5f0c" stroke-width="7"/><path d="M0 -18V-96" stroke="#b97a17" stroke-width="7" stroke-linecap="round"/></g>
+<g transform="translate(518 446) rotate(36) scale(1)"><path d="M0 0C-46 -28 -46 -88 0 -132C46 -88 46 -28 0 0Z" fill="url(#gold)" stroke="#9a5f0c" stroke-width="7"/><path d="M0 -18V-96" stroke="#b97a17" stroke-width="7" stroke-linecap="round"/></g>
+<g transform="translate(506 520) rotate(-36) scale(1)"><path d="M0 0C-46 -28 -46 -88 0 -132C46 -88 46 -28 0 0Z" fill="url(#gold)" stroke="#9a5f0c" stroke-width="7"/><path d="M0 -18V-96" stroke="#b97a17" stroke-width="7" stroke-linecap="round"/></g>
+<g transform="translate(518 520) rotate(36) scale(1)"><path d="M0 0C-46 -28 -46 -88 0 -132C46 -88 46 -28 0 0Z" fill="url(#gold)" stroke="#9a5f0c" stroke-width="7"/><path d="M0 -18V-96" stroke="#b97a17" stroke-width="7" stroke-linecap="round"/></g>
+</svg>
