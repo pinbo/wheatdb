@@ -12,8 +12,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
-#include <QPageLayout>
-#include <QPdfWriter>
 #include <QPushButton>
 #include <QTextBrowser>
 #include <QTextDocument>
@@ -80,11 +78,6 @@ bool LineProfile::show(qint64 id)
 
 void LineProfile::savePdf(const QString &path)
 {
-    QPdfWriter writer(path);
-    writer.setPageSize(QPageSize(QLocale().measurementSystem() == QLocale::ImperialUSSystem ? QPageSize::Letter : QPageSize::A4));
-    writer.setPageOrientation(QPageLayout::Landscape); // for many traits
-    writer.setPageMargins(QMarginsF(12, 12, 12, 12), QPageLayout::Millimeter);
-    writer.setTitle(m_name);
     // Black on white, also when the screen is dark.
     QTextDocument document;
     document.setDefaultStyleSheet(u"body, td, th, p, h2, h3 { color: black; } a { color: #1f5fa8; text-decoration: none; }"_s);
@@ -92,9 +85,7 @@ void LineProfile::savePdf(const QString &path)
     font.setPointSizeF(8.5);
     document.setDefaultFont(font);
     document.setHtml(u"<body>"_s + lineReport(m_db, m_visited.constLast()) + u"</body>"_s);
-    document.print(&writer);
-    if (!QFileInfo(path).size())
-        throw Error(u"The file could not be written:\n"_s + path);
+    writePdf(document, path, m_name);
 }
 
 void showLineProfile(Database &db, qint64 id, QWidget *parent)

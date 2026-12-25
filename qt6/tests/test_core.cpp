@@ -1,7 +1,9 @@
+#include "aiclient.h"
 #include "comparison.h"
 #include "database.h"
 #include "fieldbookapp.h"
 #include "linereport.h"
+#include "report.h"
 #include "rrunner.h"
 #include "settings.h"
 #include "filter.h"
@@ -13,6 +15,8 @@
 #include <QMap>
 #include <QSet>
 #include <QStandardPaths>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -27,6 +31,45 @@ static Rows rowsOf(const std::function<void(const RowSink &)> &list)
     list([&rows](const QVariantList &row) { rows << row; });
     return rows;
 }
+
+// Answers each request with the next of these texts, and keeps what was asked.
+class FakeService : public QTcpServer {
+public:
+    QList<QByteArray> answers, requests;
+
+    FakeService()
+    {
+        listen(QHostAddress::LocalHost);
+        connect(this, &QTcpServer::newConnection, this, [this] {
+            QTcpSocket *socket = nextPendingConnection();
+            auto data = std::make_shared<QByteArray>();
+            connect(socket, &QTcpSocket::readyRead, this, [this, socket, data] {
+                *data += socket->readAll();
+                const qsizetype end = data->indexOf("\r\n\r\n");
+                static const QRegularExpression length(u"content-length: (\\d+)"_s, QRegularExpression::CaseInsensitiveOption);
+                if (end < 0 || data->size() < end + 4 + length.match(QString::fromUtf8(data->first(end))).captured(1).toInt())
+                    return;
+                requests << *data;
+                data->clear();
+                if (answers.isEmpty())
+                    return; // never answers
+                const QByteArray answer = answers.takeFirst();
+                // In two parts, which may split a letter
+                socket->write(answer.first(answer.size() / 2));
+                socket->flush();
+                QTimer::singleShot(20, socket, [socket, answer] {
+                    socket->write(answer.mid(answer.size() / 2));
+                    socket->disconnectFromHost();
+                });
+            });
+        });
+    }
+    QString url() const { return u"http://127.0.0.1:%1/v1"_s.arg(serverPort()); }
+    static QByteArray http(const QByteArray &status, const QByteArray &body)
+    {
+        return "HTTP/1.1 " + status + "\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+    }
+};
 
 class TestCore : public QObject {
     Q_OBJECT
@@ -694,6 +737,125 @@ private slots:
         QCOMPARE(issues.size(), 1);
         QCOMPARE(issues[0].plot, u"P999"_s);
         QVERIFY(issues[0].problem.contains(u"About 100"_s));
+    }
+
+    void aiAddresses()
+    {
+        QCOMPARE(aiAddress(u" http://localhost:11434/v1/ "_s, u"models"_s).toString(), u"http://localhost:11434/v1/models"_s);
+        QCOMPARE(aiAddress(u"https://ai.example.com/v1/chat/completions"_s, u"models"_s).toString(), u"https://ai.example.com/v1/models"_s);
+        QCOMPARE(aiAddress(u"localhost:1234/v1"_s, u"models"_s).scheme(), u"http"_s);
+        QCOMPARE(aiAddress(u"ai.example.com/v1"_s, u"models"_s).scheme(), u"https"_s);
+        QCOMPARE(aiAddress(u"http://192.168.1.5:11434/v1"_s, u"models"_s).port(), 11434);
+        QVERIFY(isThisComputer(QUrl(u"http://[::1]:80/"_s)) && !isThisComputer(QUrl(u"http://192.168.1.5/"_s)));
+        for (const QString &bad : {u"http://ai.example.com/v1"_s, u"http://localhost.example.com/v1"_s, u""_s, u"ftp://localhost/v1"_s})
+            QVERIFY_THROWS_EXCEPTION(Error, aiAddress(bad, u"models"_s));
+    }
+
+    void aiAnswers()
+    {
+        FakeService server;
+        AiClient client;
+        QString error;
+        int done = 0;
+        QStringList names;
+        connect(&client, &AiClient::finished, this, [&](const QString &e) { error = e; ++done; });
+        connect(&client, &AiClient::models, this, [&](const QStringList &n) { names = n; });
+        AiService service{u"test"_s, server.url(), u"wheat-1"_s, u"secret"_s};
+        const auto ask = [&](const QByteArray &answer) {
+            if (!answer.isEmpty())
+                server.answers << answer;
+            const int before = done;
+            client.chat(service, u"rules"_s, u"höhe?"_s);
+            return QTest::qWaitFor([&] { return done > before; }, 5000);
+        };
+        const QByteArray stream = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"<think>hm\"}}]}\n\n"
+            ": keep-alive\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"</think>\\n# Höhe größer\"}}]}\r\n\r\n"
+            "data: {\"choices\":[{\"delta\":{\"content\":\" ok\"},\"finish_reason\":\"length\"}]}\n\n"
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":42}}\n\ndata: [DONE]\n\n";
+        QVERIFY(ask(FakeService::http("200 OK", stream)));
+        QCOMPARE(error, QString());
+        QCOMPARE(client.text(), u"# Höhe größer ok"_s);
+        QVERIFY(client.cutOff());
+        QCOMPARE(client.tokensRead(), 42);
+        const QByteArray sent = server.requests.last();
+        QVERIFY(sent.startsWith("POST /v1/chat/completions "));
+        QVERIFY(sent.contains("Bearer secret") && sent.contains("\"model\":\"wheat-1\"") && sent.contains("höhe?"));
+
+        // All at once, from a service that does not know one of the options
+        server.answers << FakeService::http("400 Bad Request", "{\"error\":{\"message\":\"unknown field stream_options\"}}");
+        QVERIFY(ask(FakeService::http("200 OK", "{\"choices\":[{\"message\":{\"content\":\"Fine\"},\"finish_reason\":\"stop\"}]}")));
+        QVERIFY(error.isEmpty() && client.text() == "Fine"_L1 && !client.cutOff());
+        QVERIFY(!server.requests.last().contains("stream_options"));
+
+        QVERIFY(ask(FakeService::http("401 Unauthorized", "{\"error\":{\"message\":\"bad key\"}}")));
+        QVERIFY(error.contains(u"API key"_s) && error.contains(u"bad key"_s));
+        QVERIFY(ask(FakeService::http("404 Not Found", "nothing")));
+        QVERIFY(error.contains(u"/v1"_s));
+        QVERIFY(ask(FakeService::http("200 OK", "data: {\"error\":{\"message\":\"overloaded\"}}\n\n")));
+        QVERIFY(error.contains(u"overloaded"_s));
+        QVERIFY(ask(FakeService::http("200 OK", "<html>hello</html>")));
+        QVERIFY(!error.isEmpty());
+        // The key does not follow to another address
+        FakeService other;
+        QVERIFY(ask("HTTP/1.1 302 Found\r\nLocation: " + other.url().toUtf8() + "\r\nContent-Length: 0\r\n\r\n"));
+        QVERIFY(error.contains(u"another address"_s) && other.requests.isEmpty());
+
+        server.answers << FakeService::http("200 OK", "{\"data\":[{\"id\":\"b\"},{\"id\":\"A\"}]}");
+        const int before = done;
+        client.listModels(service);
+        QVERIFY(QTest::qWaitFor([&] { return done > before; }, 5000));
+        QCOMPARE(names, (QStringList{u"A"_s, u"b"_s}));
+
+        QTimer::singleShot(100, &client, &AiClient::stop); // no answer
+        QVERIFY(ask({}));
+        QCOMPARE(error, u"Stopped."_s);
+        server.close();
+        QVERIFY(ask({}));
+        QVERIFY(error.contains(u"running"_s));
+        service.model.clear();
+        QVERIFY_THROWS_EXCEPTION(Error, client.chat(service, {}, {}));
+    }
+
+    void reportOfResults()
+    {
+        Database db(newPath(u".sqlite"_s));
+        QByteArray text = "plot_barcode,designation,is_check,rep,range_row,pass_col,GY_BUAC,HT_CM\n";
+        for (int rep = 1; rep <= 2; ++rep) {
+            for (int i = 1; i <= 12; ++i)
+                text += QStringLiteral("P%1%2,Line|%2,%3,%1,%1,%2,%4,%5\n").arg(rep).arg(i).arg(i == 12 ? 1 : 0)
+                            .arg(60 + i * 2.125 + (i * rep) % 3 - (i == 12 ? 40 : 0)).arg(90 + i % 4 + rep).toUtf8();
+        }
+        db.importFieldBook(csv(text), trial());
+        qint64 yield = 0;
+        for (const Trait &t : db.traits()) {
+            if (t.code == "GY_BUAC"_L1)
+                yield = t.id;
+        }
+        ReportScope scope{{1}, false, yield, 3, true};
+        const QString results = reportResults(db, scope);
+        QVERIFY(results.contains(u"The best 3 of 12 lines by Grain Yield, and the checks"_s));
+        QVERIFY(results.contains(u"| 1 | Line/11 |"_s) && results.contains(u"| 12 | Line/12 | check |"_s));
+        QVERIFY(!results.contains(u"Line/5 "_s));
+        QVERIFY(results.contains(u"### Compared with the checks"_s) && results.contains(u"### Analysis of variance"_s));
+        QCOMPARE(results.count(u"### "_s), 7);
+        const Analysis a = db.analyse({1});
+        QVERIFY(results.contains(QString::number(a.fits[0].lsd, 'f', 2)));
+        for (const QString &row : results.split(u'\n')) { // cells of all tables are complete
+            if (row.startsWith(u"| "_s))
+                QVERIFY(row.count(u'|') >= 7 || row.contains(u"Line"_s));
+        }
+        QVERIFY(reportRequest(u"Use 100%1 %2"_s, results).contains(u"Use 100%1 %2"_s));
+        scope.trials.clear();
+        QVERIFY_THROWS_EXCEPTION(Error, reportResults(db, scope));
+    }
+
+    void numbersNotInResults()
+    {
+        const QString results = u"| UC-105 | 9388.42 | -1.68 | 12.345 | 7502 | 2023-05-10 |"_s;
+        const auto unknown = [&](const QString &text) { return unknownNumbers(text, results, u"Pick 40 lines"_s); };
+        QCOMPARE(unknown(u"UC-105 yielded 9,388 or 9388.4 kg, 1.7 below, 12.35 and 12.3, 7,502. In 2023, 3 of 40 lines."_s), QStringList());
+        QCOMPARE(unknown(u"It yielded 9,389 kg, and 12.4% or 87.5."_s), (QStringList{u"9,389"_s, u"12.4"_s, u"87.5"_s}));
+        QCOMPARE(unknown(u"AB12XY0345 and UC-777, on 2023-06-30."_s), QStringList());
     }
 
     void fieldBookApp()

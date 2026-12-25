@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 
+#include "assistantpage.h"
 #include "chartspage.h"
 #include "comparepage.h"
 #include "datacheckpage.h"
@@ -224,13 +225,14 @@ void MainWindow::buildPages()
         auto *charts = new ChartsPage(m_db);
         auto *r = new RPage(m_db);
         auto *compare = new ComparePage(m_db);
+        auto *assistant = new AssistantPage(m_db);
         auto *checks = new DataCheckPage(m_db);
         m_germplasm = germplasm;
         m_trials = trials;
         const QList<std::pair<Page *, QString>> pages{
             {search, u"Search"_s}, {trials, u"Trials && Plots"_s}, {checks, u"Data Checks"_s},
             {analysis, u"Analysis && Selection"_s}, {compare, u"Compare Lines"_s},
-            {charts, u"Charts"_s}, {r, u"R"_s}, {germplasm, u"Germplasm"_s}, {pedigree, u"Pedigree"_s},
+            {charts, u"Charts"_s}, {r, u"R"_s}, {assistant, u"Assistant"_s}, {germplasm, u"Germplasm"_s}, {pedigree, u"Pedigree"_s},
             {new CrossesPage(m_db), u"Crosses"_s}, {new ListPage(m_db, ListPage::Traits), u"Traits"_s},
             {new ListPage(m_db, ListPage::Locations), u"Locations"_s}, {new SeedPage(m_db), u"Seed Inventory"_s},
             {new MarkersPage(m_db), u"Marker Data"_s}, {new ListPage(m_db, ListPage::Markers), u"Marker List"_s},
@@ -276,8 +278,8 @@ void MainWindow::buildPages()
             charts->useSubset();
         });
         // The other tab with a list of trials shows the new subset, too.
-        connect(search, &SearchPage::analysisRequested, this, [=, this] { m_stale += {charts, r, compare, checks}; });
-        connect(search, &SearchPage::chartsRequested, this, [=, this] { m_stale += {analysis, r, compare, checks}; });
+        connect(search, &SearchPage::analysisRequested, this, [=, this] { m_stale += {charts, r, assistant, compare, checks}; });
+        connect(search, &SearchPage::chartsRequested, this, [=, this] { m_stale += {analysis, r, assistant, compare, checks}; });
     }
     const QString path = m_db.path();
     m_path->setText(path.toHtmlEscaped());

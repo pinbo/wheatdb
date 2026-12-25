@@ -3,6 +3,11 @@
 #include "filter.h"
 #include "settings.h"
 
+#include <QFileInfo>
+#include <QPdfWriter>
+#include <QTextDocument>
+#include <QTextFrame>
+#include <QTextTable>
 #include <QApplication>
 #include <QCollator>
 #include <QComboBox>
@@ -58,6 +63,39 @@ void showResult(QWidget *parent, const QString &title, const QString &text, cons
             box.setDetailedText(warnings.join(u'\n'));
     }
     box.exec();
+}
+
+void writePdf(QTextDocument &document, const QString &path, const QString &title)
+{
+    QPdfWriter writer(path);
+    writer.setPageSize(QPageSize(QLocale().measurementSystem() == QLocale::ImperialUSSystem ? QPageSize::Letter : QPageSize::A4));
+    writer.setPageOrientation(QPageLayout::Landscape);
+    writer.setPageMargins(QMarginsF(12, 12, 12, 12), QPageLayout::Millimeter);
+    writer.setTitle(title);
+    document.print(&writer);
+    if (!QFileInfo(path).size())
+        throw Error(u"The file could not be written:\n"_s + path);
+}
+
+void styleTables(QTextDocument *document)
+{
+    const std::function<void(QTextFrame *)> style = [&](QTextFrame *frame) {
+        if (auto *table = qobject_cast<QTextTable *>(frame)) {
+            QTextTableFormat format = table->format();
+            format.setBorder(1);
+            format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+            format.setBorderBrush(QColor(0xb5, 0xb5, 0xb5));
+            format.setBorderCollapse(true);
+            format.setCellSpacing(0);
+            format.setCellPadding(3);
+            format.setBottomMargin(12);
+            format.setHeaderRowCount(1); // repeated on each page
+            table->setFormat(format);
+        }
+        for (QTextFrame *child : frame->childFrames())
+            style(child);
+    };
+    style(document->rootFrame());
 }
 
 QString spreadsheetFilter()

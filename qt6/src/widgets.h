@@ -9,12 +9,17 @@
 #include <functional>
 
 class QLineEdit;
+class QTextDocument;
 
 // Runs an action and shows any failure in a message box.
 bool attempt(QWidget *parent, const QString &errorTitle, const std::function<void()> &action);
 
 // Shows a result, with warnings (if any) in an expandable list.
 void showResult(QWidget *parent, const QString &title, const QString &text, const QStringList &warnings = {});
+
+// On landscape pages, for wide tables. Text is black whatever the colors of the screen are.
+void writePdf(QTextDocument &document, const QString &path, const QString &title);
+void styleTables(QTextDocument *document); // thin lines around all cells
 
 QString spreadsheetFilter(); // for file dialogs
 

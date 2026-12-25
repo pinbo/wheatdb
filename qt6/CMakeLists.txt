@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(WheatDB VERSION 0.1.6 LANGUAGES CXX)
+project(WheatDB VERSION 0.1.7 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,7 +7,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Sql Widgets)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Network Sql Widgets)
 # QZipReader (used to open .xlsx) is private API: in QtCore since 6.6, QtGui before.
 set(QT_NO_PRIVATE_MODULE_WARNING ON)
 find_package(Qt6 QUIET OPTIONAL_COMPONENTS CorePrivate GuiPrivate)
@@ -16,6 +16,7 @@ qt_standard_project_setup()
 # Everything except the GUI, shared by the application and the tests.
 qt_add_library(wheatcore STATIC
     src/database.cpp src/database.h
+    src/aiclient.cpp src/aiclient.h
     src/analysis.cpp src/trialdata.h
     src/breeding.cpp
     src/chartdata.cpp src/chartdata.h
@@ -25,10 +26,12 @@ qt_add_library(wheatcore STATIC
     src/fieldbookapp.cpp src/fieldbookapp.h
     src/fieldmodel.cpp src/fieldmodel.h
     src/filter.cpp src/filter.h
+    src/keystore.cpp src/keystore.h
     src/labels.cpp src/labels.h
     src/linereport.cpp src/linereport.h
     src/manualsql.cpp
     src/pedigree.cpp src/pedigree.h
+    src/report.cpp src/report.h
     src/rrunner.cpp src/rrunner.h
     src/search.cpp src/search.h
     src/settings.cpp src/settings.h
@@ -40,13 +43,13 @@ qt_add_library(wheatcore STATIC
 )
 target_include_directories(wheatcore PUBLIC src)
 target_link_libraries(wheatcore
-    PUBLIC Qt6::Core Qt6::Sql
+    PUBLIC Qt6::Core Qt6::Network Qt6::Sql
     PRIVATE Qt6::CorePrivate Qt6::GuiPrivate)
 
 # To stop a long query, SQLite is called directly. That needs the library the Qt driver uses, which is the
 # one of the system on macOS. Elsewhere, only the reading of rows can be stopped.
 if(APPLE)
-    target_link_libraries(wheatcore PRIVATE sqlite3)
+    target_link_libraries(wheatcore PRIVATE sqlite3 "-framework Security")
     target_compile_definitions(wheatcore PRIVATE HAVE_SYSTEM_SQLITE)
 endif()
 
@@ -60,6 +63,8 @@ qt_add_resources(wheatcore "scripts" PREFIX "/" FILES ${R_SCRIPTS})
 
 qt_add_executable(WheatDB
     src/main.cpp
+    src/aisettings.cpp src/aisettings.h
+    src/assistantpage.cpp src/assistantpage.h
     src/chartspage.cpp src/chartspage.h
     src/chartview.cpp src/chartview.h
     src/columnimport.cpp src/columnimport.h

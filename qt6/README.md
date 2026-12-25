@@ -50,6 +50,7 @@ The app remembers the order and opens the first tab at the start.
    selection index. Select the best lines, then *Advance* them or start the *New Trial*.
    **Compare Lines** shows them against the checks over years and locations.
 7. **Charts**: box plots, histograms, scatter plots, ranked means and trait correlations. **R** runs your own analyses.
+   **Assistant** writes a report on the results with an AI.
 8. **Seed Inventory**: record lots, and every gram taken out or put in.
 9. **Markers**: import KASP plates and view lines × markers, colored by favorable allele.
 10. **Traits**, **Locations**, **Marker List**: definitions used everywhere else.
@@ -219,6 +220,28 @@ and a trait, then *Run in R*. Text, plots and the table named `result` appear be
 - *Open in RStudio* saves the data and the script as an R project in a new folder.
 - R gets a copy of the data, so a script cannot change the database through WheatDB. Scripts are ordinary R programs with access
   to your files, so only run scripts you trust.
+
+## Reports written by an AI
+
+The **Assistant** tab writes a report on the selected trials. WheatDB calculates the results, and the AI only writes the text.
+
+1. *AI Settings*: add a service with its base URL, API key and model. Anything that works like the chat interface of OpenAI
+   can be used. For [Ollama](https://ollama.com) on this computer the base URL is `http://localhost:11434/v1`, for LM Studio
+   `http://localhost:1234/v1`, without a key. *Test Connection* sends no data. You can keep several services.
+2. Choose trials, a kind of report, how many of the best lines to include and what ranks them. Change the request as you
+   like, in any language. *Show What Is Sent* shows everything the AI gets.
+3. *Write Report*, then read it critically and edit it. *Save Report* makes a PDF, a document that Word and
+   LibreOffice open (`.odt`), or Markdown.
+
+- The AI gets trial details, trait statistics, line means, differences from the checks, ANOVA and data checks. Pedigrees and
+  markers only if you tick them. It never gets the database, and cannot change anything.
+- With a service on the internet, these results go to that company. The app asks before the first time. With a program on this
+  computer they stay here.
+- API keys are kept in the keychain of macOS, not in a file. macOS may ask you to allow it, also after an update of WheatDB.
+- The result tables are added by WheatDB, so they are exact. Numbers in the text that are not in the results are listed above
+  the report. This finds made-up numbers, but not a right number at the wrong line, or a wrong conclusion.
+- A local model needs a context length of at least 8,000 tokens, more with many lines. Some programs drop the start of a long
+  request without telling; the app warns if the program reports how much it read.
 
 ## How the analysis works
 

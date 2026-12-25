@@ -20,6 +20,7 @@ Written in C++ with Qt 6.
 - **Data checks**: unusual, impossible and missing values, and lines entered under two names
 - **R**: run ready-made or your own R scripts on the selected trials (BLUPs, stability, GGE biplot and more), or go on in
   RStudio
+- **Reports written by an AI** of your choice, on this computer or online, from results the program calculated
 - **Charts**: box plots, histograms, scatter plots, ranked means and trait correlations
 - **Markers**: KASP plates, and a lines × markers view colored by favorable allele
 - **Seed inventory**: seed lots with a record of every withdrawal
