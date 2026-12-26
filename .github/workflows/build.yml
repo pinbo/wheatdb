@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {system: macOS, os: macos-15, qt: "mac desktop", kit: clang_64, folder: macos,
+          - {system: macOS, os: macos-15-intel, qt: "mac desktop", kit: clang_64, folder: macos,
              options: "-DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64;arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0"}
           - {system: Windows, os: windows-2022, qt: "windows desktop", kit: win64_msvc2022_64, folder: msvc2022_64,
              options: "-A x64"}
@@ -53,12 +53,6 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure --timeout 600 2>&1 | tee log.txt
-
-      - name: Test on Intel
-        if: matrix.system == 'macOS'
-        run: |
-          arch -x86_64 build/test_core 2>&1 | tee log.txt
-          arch -x86_64 build/test_table -platform offscreen 2>&1 | tee -a log.txt
 
       - name: Package
         run: |
