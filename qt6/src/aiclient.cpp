@@ -45,7 +45,8 @@ QList<AiProfile> aiProfiles()
     const QJsonObject saved = savedChoices(profileGroup);
     for (auto it = saved.begin(); it != saved.end(); ++it) {
         const QJsonObject o = it->toObject();
-        profiles << AiProfile{it.key(), {o["name"_L1].toString(), o["url"_L1].toString(), o["model"_L1].toString(), {}}, o["agreed"_L1].toString()};
+        profiles << AiProfile{it.key(), {o["name"_L1].toString(), o["url"_L1].toString(), o["model"_L1].toString(), {}}, o["agreed"_L1].toString(),
+                              o["agreedQuestions"_L1].toString()};
     }
     std::sort(profiles.begin(), profiles.end(), [](const AiProfile &a, const AiProfile &b) {
         return a.service.name.compare(b.service.name, Qt::CaseInsensitive) < 0;
@@ -57,7 +58,8 @@ void saveAiProfiles(const QList<AiProfile> &profiles)
 {
     QJsonObject saved;
     for (const AiProfile &p : profiles)
-        saved.insert(p.id, QJsonObject{{u"name"_s, p.service.name}, {u"url"_s, p.service.url}, {u"model"_s, p.service.model}, {u"agreed"_s, p.agreed}});
+        saved.insert(p.id, QJsonObject{{u"name"_s, p.service.name}, {u"url"_s, p.service.url}, {u"model"_s, p.service.model}, {u"agreed"_s, p.agreed},
+                                       {u"agreedQuestions"_s, p.agreedQuestions}});
     saveChoices(profileGroup, saved);
 }
 
@@ -65,10 +67,16 @@ AiClient::AiClient(QObject *parent) : QObject(parent), m_network(new QNetworkAcc
 
 void AiClient::chat(const AiService &service, const QString &instructions, const QString &request)
 {
+    converse(service, {QJsonObject{{u"role"_s, u"system"_s}, {u"content"_s, instructions}},
+                       QJsonObject{{u"role"_s, u"user"_s}, {u"content"_s, request}}}, {});
+}
+
+void AiClient::converse(const AiService &service, const QJsonArray &messages, const QJsonArray &tools)
+{
     if (service.model.isEmpty())
         throw Error(u"Choose a model in AI Settings."_s);
-    m_messages = {QJsonObject{{u"role"_s, u"system"_s}, {u"content"_s, instructions}},
-                  QJsonObject{{u"role"_s, u"user"_s}, {u"content"_s, request}}};
+    m_messages = messages;
+    m_tools = tools;
     m_service = service;
     m_listing = false;
     m_askUsage = true;
@@ -90,6 +98,8 @@ void AiClient::send()
     m_buffer.clear();
     m_body.clear();
     m_text.clear();
+    m_thoughts.clear();
+    m_calls.clear();
     m_error.clear();
     m_cutOff = m_stopped = m_streaming = false;
     m_tokens = 0;
@@ -105,6 +115,8 @@ void AiClient::send()
     } else {
         request.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_s);
         QJsonObject body{{u"model"_s, m_service.model}, {u"messages"_s, m_messages}, {u"stream"_s, true}};
+        if (!m_tools.isEmpty())
+            body.insert(u"tools"_s, m_tools);
         if (m_askUsage)
             body.insert(u"stream_options"_s, QJsonObject{{u"include_usage"_s, true}});
         m_reply = m_network->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
@@ -130,9 +142,35 @@ QString AiClient::text() const
     return text;
 }
 
+QList<AiToolCall> AiClient::toolCalls() const
+{
+    QList<AiToolCall> calls;
+    for (const QJsonObject &c : m_calls) {
+        const QJsonObject function = c["function"_L1].toObject();
+        const QString text = function["arguments"_L1].toString().trimmed();
+        const QJsonDocument arguments = QJsonDocument::fromJson(text.toUtf8());
+        calls << AiToolCall{c["id"_L1].toString(), function["name"_L1].toString(), arguments.object(), text.isEmpty() || arguments.isObject()};
+    }
+    return calls;
+}
+
+QJsonObject AiClient::answer() const
+{
+    QJsonObject message{{u"role"_s, u"assistant"_s}, {u"content"_s, text()}};
+    if (!m_calls.isEmpty()) {
+        QJsonArray calls;
+        for (const QJsonObject &c : m_calls)
+            calls << c;
+        message.insert(u"tool_calls"_s, calls);
+        if (!m_thoughts.isEmpty()) // some services want them back while the model looks things up
+            message.insert(u"reasoning_content"_s, m_thoughts);
+    }
+    return message;
+}
+
 void AiClient::read()
 {
-    const QByteArray data = m_reply->readAll();
+    const QByteArray data = m_reply->isOpen() ? m_reply->readAll() : QByteArray();
     if (!m_streaming && m_body.size() < 20'000'000)
         m_body += data;
     if (m_listing)
@@ -164,7 +202,36 @@ void AiClient::readEvent(const QByteArray &json)
     if (const QString error = errorIn(answer); !error.isEmpty())
         m_error = error;
     const QJsonObject choice = answer["choices"_L1].toArray().at(0).toObject();
-    m_text += choice[choice.contains("delta"_L1) ? "delta"_L1 : "message"_L1]["content"_L1].toString();
+    const QJsonObject message = choice[choice.contains("delta"_L1) ? "delta"_L1 : "message"_L1].toObject();
+    m_text += message["content"_L1].toString();
+    m_thoughts += message["reasoning_content"_L1].toString();
+    const QJsonArray calls = message["tool_calls"_L1].toArray();
+    for (qsizetype i = 0; i < calls.size(); ++i) {
+        QJsonObject part = calls[i].toObject();
+        QJsonObject function = part["function"_L1].toObject();
+        const QString id = part["id"_L1].toString();
+        if (const QJsonValue arguments = function["arguments"_L1]; arguments.isObject()) // should be text
+            function.insert(u"arguments"_s, QString::fromUtf8(QJsonDocument(arguments.toObject()).toJson(QJsonDocument::Compact)));
+        // A call comes in parts with the same index. Some services leave the index out, or give all calls the same.
+        qsizetype place = part.contains("index"_L1) ? part["index"_L1].toInteger() : choice.contains("message"_L1) || !id.isEmpty() ? m_calls.size() : m_calls.size() - 1;
+        if (place >= 0 && place < m_calls.size() && !id.isEmpty() && id != m_calls[place]["id"_L1].toString())
+            place = m_calls.size();
+        if (place < 0 || place >= m_calls.size()) {
+            if (m_calls.size() >= 50)
+                continue;
+            part.remove("index"_L1);
+            if (id.isEmpty())
+                part.insert(u"id"_s, u"call_%1"_s.arg(m_calls.size() + 1));
+            part.insert(u"type"_s, u"function"_s);
+            part.insert(u"function"_s, QJsonObject{{u"name"_s, function["name"_L1].toString()}, {u"arguments"_s, function["arguments"_L1].toString()}});
+            m_calls << part;
+            continue;
+        }
+        QJsonObject before = m_calls[place]["function"_L1].toObject();
+        for (const QString &key : {u"name"_s, u"arguments"_s})
+            before.insert(key, before[key].toString() + function[key].toString());
+        m_calls[place].insert(u"function"_s, before);
+    }
     m_cutOff = m_cutOff || choice["finish_reason"_L1].toString() == "length"_L1;
     if (const qint64 tokens = answer["usage"_L1]["prompt_tokens"_L1].toInteger(); tokens > 0)
         m_tokens = tokens;
@@ -190,7 +257,9 @@ void AiClient::done()
         return;
     }
     QString error;
-    if (status >= 300 && status < 400) {
+    if (status >= 400 && status != 401 && status != 403 && status != 429 && !m_tools.isEmpty() && m_body.toLower().contains("tool")) {
+        error = u"The model %1 cannot look things up. Choose one that supports tools (also called function calling)."_s.arg(m_service.model);
+    } else if (status >= 300 && status < 400) {
         error = u"%1 refers to another address. Enter the final address as the base URL."_s.arg(host);
     } else if (status == 401 || status == 403) {
         error = (m_service.key.isEmpty() ? u"%1 needs an API key."_s : u"%1 does not accept the API key."_s).arg(host);
@@ -222,7 +291,7 @@ void AiClient::done()
     } else if (error.isEmpty()) {
         if (!m_streaming) // the service sent all at once
             readEvent(m_body);
-        if (text().isEmpty())
+        if (text().isEmpty() && m_calls.isEmpty())
             error = m_cutOff ? u"The model reached its limit before it wrote an answer."_s
                              : u"%1 sent no text. Check that the base URL is complete. It often ends with /v1."_s.arg(host);
     }

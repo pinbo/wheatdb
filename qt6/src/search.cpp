@@ -474,3 +474,16 @@ QSet<qint64> Database::subsetTrials()
         trials.insert(r[0].toLongLong());
     return trials;
 }
+
+QStringList foundColumns(const Database::SearchResult &found)
+{
+    QStringList columns = found.lines
+        ? QStringList{u"Designation"_s, u"Pedigree"_s, u"Generation"_s, u"Stage"_s, u"Status"_s, u"Plots"_s, u"Trials"_s}
+        : QStringList{u"Trial"_s, u"Year"_s, u"Location"_s, u"Barcode"_s, u"Plot"_s, u"Entry"_s, u"Designation"_s,
+                      u"Pedigree"_s, u"Stage"_s, u"Check"_s, u"Rep"_s, u"Block"_s, u"Range"_s, u"Pass"_s};
+    for (const auto &marker : found.markers)
+        columns << marker.second;
+    for (const Trait &t : found.traits)
+        columns << (t.unit.isEmpty() ? t.code : u"%1 (%2)"_s.arg(t.code, t.unit));
+    return columns;
+}

@@ -50,7 +50,7 @@ The app remembers the order and opens the first tab at the start.
    selection index. Select the best lines, then *Advance* them or start the *New Trial*.
    **Compare Lines** shows them against the checks over years and locations.
 7. **Charts**: box plots, histograms, scatter plots, ranked means and trait correlations. **R** runs your own analyses.
-   **Assistant** writes a report on the results with an AI.
+   **Assistant** answers questions about your data and writes reports with an AI.
 8. **Seed Inventory**: record lots, and every gram taken out or put in.
 9. **Markers**: import KASP plates and view lines × markers, colored by favorable allele.
 10. **Traits**, **Locations**, **Marker List**: definitions used everywhere else.
@@ -221,20 +221,41 @@ and a trait, then *Run in R*. Text, plots and the table named `result` appear be
 - R gets a copy of the data, so a script cannot change the database through WheatDB. Scripts are ordinary R programs with access
   to your files, so only run scripts you trust.
 
-## Reports written by an AI
+## Questions and reports with an AI
 
-The **Assistant** tab writes a report on the selected trials. WheatDB calculates the results, and the AI only writes the text.
+*AI Settings* in the **Assistant** tab: add a service with its base URL, API key and model. Anything that works like the chat interface of OpenAI
+can be used. For [Ollama](https://ollama.com) on this computer the base URL is `http://localhost:11434/v1`, for LM Studio
+`http://localhost:1234/v1`, without a key. *Test Connection* sends no data. You can keep several services.
 
-1. *AI Settings*: add a service with its base URL, API key and model. Anything that works like the chat interface of OpenAI
-   can be used. For [Ollama](https://ollama.com) on this computer the base URL is `http://localhost:11434/v1`, for LM Studio
-   `http://localhost:1234/v1`, without a key. *Test Connection* sends no data. You can keep several services.
-2. Choose trials, a kind of report, how many of the best lines to include and what ranks them. Change the request as you
+### Ask questions
+
+Ask in your own words, in any language: find an accession, even if the spelling is not quite right, summarize or compare lines
+over years and locations, rank the lines of some trials, or get the data that meet some conditions. You can ask further questions
+about the answer.
+
+- The AI looks things up with tools of WheatDB: find lines, details of a line, performance of lines, results of trials, extract
+  data, list trials, and SQL queries for the rest. Means, ranks and comparisons are calculated by WheatDB, as in the other tabs.
+- Every look-up is listed beside the answers. *Table* has all rows, to filter, to export as CSV, or to *Open in Search* for
+  analysis, charts, labels or a new trial. Double-click a row for the profile of the line. *What the AI Got* shows the text the AI
+  received, at most some dozen rows of a table.
+- It can only read. SQL other than `SELECT` is refused, and SQLite itself blocks changes as well.
+- With a service on the internet, everything that is looked up goes to that company. The app asks before the first time, separately
+  from reports.
+- The model must support tools (function calling). Small local models often choose wrong look-ups; larger ones do better.
+  Numbers that were in no result are pointed out below the answer, but a wrong conclusion is not, so check what matters in the tables.
+- A local model needs a context length of 16,000 tokens or more. Start a *New Conversation* for a new subject.
+
+### Write a report
+
+WheatDB calculates the results of the selected trials, and the AI only writes the text.
+
+1. Choose trials, a kind of report, how many of the best lines to include and what ranks them. Change the request as you
    like, in any language. *Show What Is Sent* shows everything the AI gets.
-3. *Write Report*, then read it critically and edit it. *Save Report* makes a PDF, a document that Word and
+2. *Write Report*, then read it critically and edit it. *Save Report* makes a PDF, a document that Word and
    LibreOffice open (`.odt`), or Markdown.
 
 - The AI gets trial details, trait statistics, line means, differences from the checks, ANOVA and data checks. Pedigrees and
-  markers only if you tick them. It never gets the database, and cannot change anything.
+  markers only if you tick them. For a report it never gets the database, and cannot change anything.
 - With a service on the internet, these results go to that company. The app asks before the first time. With a program on this
   computer they stay here.
 - API keys are kept in the keychain of macOS, not in a file. macOS may ask you to allow it, also after an update of WheatDB.

@@ -282,15 +282,7 @@ void SearchPage::find(bool quiet)
     const auto action = [&] {
         m_found = m_db.search(search);
         m_searched = true;
-        QStringList headers = m_found.lines
-            ? QStringList{u"Designation"_s, u"Pedigree"_s, u"Generation"_s, u"Stage"_s, u"Status"_s, u"Plots"_s, u"Trials"_s}
-            : QStringList{u"Trial"_s, u"Year"_s, u"Location"_s, u"Barcode"_s, u"Plot"_s, u"Entry"_s, u"Designation"_s,
-                          u"Pedigree"_s, u"Stage"_s, u"Check"_s, u"Rep"_s, u"Block"_s, u"Range"_s, u"Pass"_s};
-        for (const auto &marker : std::as_const(m_found.markers))
-            headers << marker.second;
-        for (const Trait &t : std::as_const(m_found.traits))
-            headers << (t.unit.isEmpty() ? t.code : u"%1 (%2)"_s.arg(t.code, t.unit));
-        m_table->setSource(headers, [this, found = m_found](const RowSink &sink) { m_db.foundRows(found, sink); });
+        m_table->setSource(foundColumns(m_found), [this, found = m_found](const RowSink &sink) { m_db.foundRows(found, sink); });
         m_selectedOnly->setChecked(false);
     };
     QString error;
@@ -317,6 +309,15 @@ void SearchPage::find(bool quiet)
     }
     m_summary->setText(text);
     m_summary->setToolTip(m_found.unknown.join(u'\n'));
+}
+
+void SearchPage::open(const Search &search)
+{
+    m_saved->setCurrentIndex(0);
+    m_deleteSaved->setEnabled(false);
+    m_table->clearFilters();
+    showSearch(search);
+    find();
 }
 
 void SearchPage::listSaved(const QString &current)

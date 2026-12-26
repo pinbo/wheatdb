@@ -277,6 +277,10 @@ void MainWindow::buildPages()
             m_tabs->setCurrentWidget(charts);
             charts->useSubset();
         });
+        connect(assistant, &AssistantPage::searchRequested, this, [this, search](const Search &conditions) {
+            m_tabs->setCurrentWidget(search);
+            search->open(conditions);
+        });
         // The other tab with a list of trials shows the new subset, too.
         connect(search, &SearchPage::analysisRequested, this, [=, this] { m_stale += {charts, r, assistant, compare, checks}; });
         connect(search, &SearchPage::chartsRequested, this, [=, this] { m_stale += {analysis, r, assistant, compare, checks}; });

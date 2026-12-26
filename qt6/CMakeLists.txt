@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(WheatDB VERSION 0.1.7 LANGUAGES CXX)
+project(WheatDB VERSION 0.1.8 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,6 +18,7 @@ qt_add_library(wheatcore STATIC
     src/database.cpp src/database.h
     src/aiclient.cpp src/aiclient.h
     src/analysis.cpp src/trialdata.h
+    src/assistant.cpp src/assistant.h
     src/breeding.cpp
     src/chartdata.cpp src/chartdata.h
     src/comparison.cpp src/comparison.h
@@ -29,6 +30,7 @@ qt_add_library(wheatcore STATIC
     src/keystore.cpp src/keystore.h
     src/labels.cpp src/labels.h
     src/linereport.cpp src/linereport.h
+    src/lookup.cpp src/lookup.h
     src/manualsql.cpp
     src/pedigree.cpp src/pedigree.h
     src/report.cpp src/report.h
@@ -63,7 +65,9 @@ qt_add_resources(wheatcore "scripts" PREFIX "/" FILES ${R_SCRIPTS})
 
 qt_add_executable(WheatDB
     src/main.cpp
+    src/aichooser.cpp src/aichooser.h
     src/aisettings.cpp src/aisettings.h
+    src/askpanel.cpp src/askpanel.h
     src/assistantpage.cpp src/assistantpage.h
     src/chartspage.cpp src/chartspage.h
     src/chartview.cpp src/chartview.h

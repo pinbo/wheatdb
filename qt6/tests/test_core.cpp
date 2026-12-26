@@ -1,4 +1,5 @@
 #include "aiclient.h"
+#include "assistant.h"
 #include "comparison.h"
 #include "database.h"
 #include "fieldbookapp.h"
@@ -30,6 +31,12 @@ static Rows rowsOf(const std::function<void(const RowSink &)> &list)
     Rows rows;
     list([&rows](const QVariantList &row) { rows << row; });
     return rows;
+}
+
+// Easier to read with ' for ", and ~ for " inside a text.
+static QByteArray json(QByteArray text)
+{
+    return text.replace("~", "\\\"").replace('\'', '"');
 }
 
 // Answers each request with the next of these texts, and keeps what was asked.
@@ -814,6 +821,210 @@ private slots:
         QVERIFY(error.contains(u"running"_s));
         service.model.clear();
         QVERIFY_THROWS_EXCEPTION(Error, client.chat(service, {}, {}));
+    }
+
+    // Lines A-1 to A-6 in two years and two places. A-6 is the check, and Alpha has a synonym.
+    void fillTrials(Database &db)
+    {
+        for (int t = 1; t <= 4; ++t) {
+            QByteArray text = "plot_barcode,designation,is_check,rep,range_row,pass_col,GY_BUAC,HT_CM\n";
+            for (int rep = 1; rep <= 2; ++rep) {
+                for (int i = 1; i <= 6; ++i)
+                    text += QStringLiteral("T%1-%2%3,A-%3,%4,%2,%2,%3,%5,%6\n").arg(t).arg(rep).arg(i).arg(i == 6 ? 1 : 0)
+                                .arg(50 + 10 * t + 2 * i + (rep == 1 ? 1 : -1)).arg(80 + i).toUtf8();
+            }
+            TrialInfo info = trial();
+            info.code = u"T%1"_s.arg(t);
+            info.harvestYear = 2020 + (t + 1) / 2;
+            info.locationCode = t % 2 ? u"BSH"_s : u"DAV"_s;
+            info.locationName = t % 2 ? u"Bushland"_s : u"Davis"_s;
+            db.importFieldBook(csv(text), info);
+        }
+        const qint64 id = db.germplasmId(u"A-3"_s);
+        db.save(u"germplasm"_s, id, {{u"synonyms"_s, u"Old Red, X9"_s}, {u"accession_number"_s, u"PI 555"_s}, {u"pedigree_string"_s, u"P | Q"_s}});
+    }
+
+    void lookups()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const Database::KeepGoing go = [] { return true; };
+        QVERIFY(lookupOverview(db).contains(u"no trials"_s));
+        fillTrials(db);
+        const QString overview = lookupOverview(db);
+        QVERIFY(overview.contains(u"6 lines"_s) && overview.contains(u"2021 (2), 2022 (2)"_s) && overview.contains(u"GY_BUAC = Grain Yield (bu/ac)"_s));
+        const auto run = [&](const QString &tool, const QByteArray &arguments) {
+            return runLookup(db, tool, QJsonDocument::fromJson(arguments).object(), go);
+        };
+        const auto error = [&](const QString &tool, const QByteArray &arguments) {
+            try {
+                run(tool, arguments);
+            } catch (const Error &e) {
+                return e.message();
+            }
+            return QString();
+        };
+        QCOMPARE(lookupTools().size(), 7);
+        for (const QJsonValue &t : lookupTools()) // all are known
+            QVERIFY(!error(t["function"_L1]["name"_L1].toString(), "{}").startsWith(u"There is no tool"_s));
+
+        LookupResult r = run(u"list_trials"_s, json("{'years':[2022],'locations':'davis'}"));
+        QCOMPARE(r.tables[0].rows.size(), 1);
+        QCOMPARE(r.tables[0].rows[0][0], u"T4"_s);
+        QCOMPARE(run(u"list_trials"_s, json("{'years':['2021-2022']}")).tables[0].total, 4);
+        QVERIFY(error(u"list_trials"_s, json("{'years':['soon']}")).contains(u"not a year"_s));
+
+        // By synonym, and with a spelling mistake
+        r = run(u"find_lines"_s, json("{'text':'old red'}"));
+        QCOMPARE(r.tables[0].rows[0][0], u"A-3"_s);
+        QCOMPARE(r.tables[0].rows[0][8], 4);
+        QCOMPARE(r.tables[0].rows[0][9], u"2021, 2022"_s);
+        QVERIFY(r.text.contains(u"P / Q"_s)); // the bar would end the cell
+        r = run(u"find_lines"_s, json("{'text':'a 33'}"));
+        QVERIFY(r.text.contains(u"similar"_s) && r.tables[0].rows[0][0] == u"A-3"_s);
+        QVERIFY(error(u"find_lines"_s, json("{'text':'zzzzzzzz'}")).contains(u"No line"_s));
+
+        r = run(u"line_details"_s, json("{'line':'PI 555'}"));
+        QVERIFY(r.text.startsWith("# A-3"_L1) && r.text.contains(u"Synonyms: Old Red, X9"_s));
+        QVERIFY(error(u"line_details"_s, json("{'line':'A-31'}")).contains(u"Similar names: A-1, A-3"_s));
+
+        // A-5 is 60 to 90 +/- 1 plus 10, 3 above the mean of 7, and 2 below the check
+        r = run(u"line_performance"_s, json("{'lines':['a-5'],'traits':['grain yield']}"));
+        const LookupTable &each = r.tables[1], &summary = r.tables[0];
+        QCOMPARE(each.rows.size(), 4);
+        QCOMPARE(each.rows[0], (QVariantList{u"A-5"_s, u"Grain Yield (bu/ac)"_s, 2021, u"T1"_s, u"Bushland"_s, 70.0, 67.0, 3.0, 2, 6, 72.0, -2.0}));
+        QCOMPARE(summary.rows.size(), 5); // all, two years, two places
+        QCOMPARE(summary.rows[0][2], u"All"_s);
+        QCOMPARE(summary.rows[0][4], 85.0);
+        QCOMPARE(summary.rows[0][6], 3.0);
+        QCOMPARE(summary.rows[0][8], u"4 of 4"_s);
+        QCOMPARE(summary.rows[0][10], -2.0);
+        QCOMPARE(summary.rows[2][4], 95.0); // 2022
+        QCOMPARE(run(u"line_performance"_s, json("{'lines':['A-1','A-2'],'years':[2021]}")).tables[1].rows.size(), 8);
+        QVERIFY(error(u"line_performance"_s, json("{'lines':['A-1'],'years':[1999]}")).contains(u"no trial"_s));
+        QVERIFY(error(u"line_performance"_s, json("{'lines':['A-1'],'traits':['color']}")).contains(u"GY_BUAC"_s));
+
+        r = run(u"trial_results"_s, json("{'locations':['Davis'],'order_by':'HT_CM','lines':'2'}"));
+        QCOMPARE(r.tables[0].title, u"Line means"_s);
+        QCOMPARE(r.tables[0].rows[0][1], u"A-6"_s);
+        QCOMPARE(lineColumn(r.tables[0].columns), 1);
+        QVERIFY(error(u"trial_results"_s, json("{'trials':['T9']}")).contains(u"No trial"_s));
+
+        // Conditions as models write them
+        r = run(u"extract_data"_s, json("{'rows':'plots','conditions':[{'field':'year','test':'>=','value':2022},{'field':'trait.GY_BUAC','test':'at_least','value':'90'}],'traits':['GY_BUAC']}"));
+        QVERIFY(error(u"extract_data"_s, json("{'rows':'plots','conditions':[{'field':'color','test':'is','value':'x'}]}")).contains(u"trial.year"_s));
+        QVERIFY(error(u"extract_data"_s, json("{'rows':'plots','conditions':[{'field':'trial.year','test':'like','value':'x'}]}")).contains(u"no test"_s));
+        QVERIFY(r.hasSearch && !r.search.lines && r.search.conditions.size() == 2);
+        QCOMPARE(r.tables[0].total, value(db.path(), u"SELECT COUNT(*) FROM observations o JOIN plots p USING (plot_id) JOIN trials t USING (trial_id) "
+                                                      "JOIN traits r USING (trait_id) WHERE harvest_year = 2022 AND trait_code = 'GY_BUAC' AND value_numeric >= 90"_s).toLongLong());
+        QCOMPARE(r.tables[0].columns.last(), u"GY_BUAC (bu/ac)"_s);
+        r = run(u"extract_data"_s, json("{'rows':'lines','conditions':[{'field':'line.designation','test':'is','value':['A-1','A-2','B-9']}]}"));
+        QCOMPARE(r.tables[0].total, 2);
+        QVERIFY(r.text.contains(u"Not in the database: B-9"_s));
+
+        // Only reading, whatever the model asks for
+        r = run(u"query"_s, json("{'sql':'SELECT designation, 1 AS n FROM germplasm ORDER BY 1;','title':'Names'}"));
+        QCOMPARE(r.tables[0].columns, (QStringList{u"designation"_s, u"n"_s}));
+        QCOMPARE(r.tables[0].total, 6);
+        QCOMPARE(run(u"query"_s, json("{'sql':'SELECT designation FROM germplasm WHERE 0'}")).tables[0].columns.size(), 1);
+        for (const char *bad : {"DELETE FROM plots", "PRAGMA query_only = OFF", "SELECT 1; DELETE FROM plots", "ATTACH 'x' AS y",
+                                "WITH a AS (SELECT 1) DELETE FROM plots", "WITH a AS (SELECT 1) DELETE\nFROM plots", "WITH a AS (SELECT 1) UPDATE plots SET rep = 9",
+                                "WITH a AS (SELECT 1) UPDATE OR IGNORE plots SET rep = 9", "", "SELECT nothing FROM nowhere"})
+            QVERIFY2(!error(u"query"_s, QByteArray("{\"sql\":\"") + bad + "\"}").isEmpty(), bad);
+        QCOMPARE(value(db.path(), u"SELECT COUNT(*) || '-' || MAX(rep) FROM plots"_s).toString(), u"48-2"_s);
+        QVERIFY_THROWS_EXCEPTION(Error, runLookup(db, u"query"_s, {{u"sql"_s, u"WITH RECURSIVE a(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM a) SELECT COUNT(*) FROM a"_s}},
+                                                  [n = 0]() mutable { return ++n < 5; }));
+
+        // Long results: the model gets a part, the file all
+        Rows all;
+        r = runLookup(db, u"query"_s, {{u"sql"_s, u"WITH RECURSIVE a(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM a WHERE n < 6000) SELECT n FROM a"_s}}, go,
+                      [&](const QVariantList &row) { all << row; });
+        QCOMPARE(all.size(), 6001);
+        QCOMPARE(all[0][0], u"n"_s);
+        QCOMPARE(r.tables[0].rows.size(), LookupTable::limit);
+        QCOMPARE(r.tables[0].total, 6000);
+        QVERIFY(r.text.size() < 2000 && r.text.contains(u"first 40 of 6000"_s));
+    }
+
+    void conversation()
+    {
+        const QString path = newPath(u".sqlite"_s);
+        {
+            Database db(path);
+            fillTrials(db);
+        }
+        FakeService server;
+        Assistant assistant(path);
+        QString error;
+        int done = 0;
+        connect(&assistant, &Assistant::finished, this, [&](const QString &e) { error = e; ++done; });
+        const AiService service{u"test"_s, server.url(), u"wheat-1"_s, {}};
+        const auto ask = [&](const QString &question) {
+            const int before = done;
+            assistant.ask(service, question);
+            return QTest::qWaitFor([&] { return done > before; }, 5000);
+        };
+        const auto stream = [](const QByteArray &events) { return FakeService::http("200 OK", events + "data: [DONE]\n\n"); };
+        const auto request = [&](qsizetype i) {
+            const QByteArray r = server.requests[i];
+            return QJsonDocument::fromJson(r.mid(r.indexOf("\r\n\r\n") + 4)).object();
+        };
+        // Two calls in one answer, in pieces. The second does not work.
+        server.answers << stream(
+            json("data: {'choices':[{'delta':{'reasoning_content':'hm','tool_calls':[{'index':0,'id':'c1','type':'function','function':{'name':'find_lines','arguments':''}}]}}]}\n\n")
+            + json("data: {'choices':[{'delta':{'tool_calls':[{'index':0,'function':{'arguments':'{~text~:'}}]}}]}\n\n")
+            + json("data: {'choices':[{'delta':{'tool_calls':[{'index':0,'function':{'arguments':'~X9~}'}},{'index':1,'id':'c2','function':{'name':'query','arguments':'{~sql~:~DROP TABLE plots~}'}}]}}]}\n\n"))
+            << stream(json("data: {'choices':[{'delta':{'content':'It is A-3, with 4 trials and 777.5 bu/ac.'}}]}\n\n"));
+        QVERIFY(ask(u"What is X9?"_s));
+        QCOMPARE(error, QString());
+        QCOMPARE(assistant.steps().size(), 2);
+        QCOMPARE(assistant.steps()[0].result.tables[0].rows[0][0], u"A-3"_s);
+        QVERIFY(assistant.steps()[1].error.contains(u"SELECT"_s));
+        QCOMPARE(assistant.warnings().size(), 1);
+        QVERIFY(assistant.warnings()[0].contains(u"777.5"_s));
+        QJsonArray messages = request(1)["messages"_L1].toArray();
+        QCOMPARE(messages.size(), 5); // rules, question, calls, two results
+        QVERIFY(messages[0]["content"_L1].toString().contains(u"Trials: 4"_s));
+        QCOMPARE(messages[2]["tool_calls"_L1].toArray().size(), 2);
+        QCOMPARE(messages[2]["reasoning_content"_L1].toString(), u"hm"_s);
+        QCOMPARE(messages[3]["tool_call_id"_L1].toString(), u"c1"_s);
+        QVERIFY(messages[4]["content"_L1].toString().startsWith("Error"_L1));
+        QCOMPARE(request(0)["tools"_L1].toArray().size(), 7);
+
+        // Calls without an index and with an object, all at once. The earlier question is still known.
+        server.answers << FakeService::http("200 OK", json("{'choices':[{'message':{'content':null,'tool_calls':[{'function':{'name':'list_trials','arguments':{'years':[2021]}}},"
+                                                      "{'function':{'name':'list_trials','arguments':'{'}}]}}]}"))
+                       << stream(json("data: {'choices':[{'delta':{'content':'Two.'}}]}\n\n"));
+        QVERIFY(ask(u"How many trials in 2021?"_s));
+        QCOMPARE(error, QString());
+        QCOMPARE(assistant.steps().size(), 4);
+        QCOMPARE(assistant.steps()[2].result.tables[0].total, 2);
+        QVERIFY(assistant.steps()[3].error.contains(u"JSON"_s));
+        QCOMPARE(request(3)["messages"_L1].toArray().size(), 10);
+        QVERIFY(assistant.warnings().isEmpty());
+
+        // A failed question leaves no trace in the next one
+        server.answers << FakeService::http("400 Bad Request", json("{'error':{'message':'wheat-1 does not support tools'}}"));
+        QVERIFY(ask(u"Hello?"_s));
+        QVERIFY(error.contains(u"function calling"_s));
+        QTimer::singleShot(100, &assistant, &Assistant::stop); // no answer
+        QVERIFY(ask(u"Are you there?"_s));
+        QCOMPARE(error, u"Stopped."_s);
+        // It never comes to an answer
+        for (int i = 0; i <= Assistant::mostRounds; ++i)
+            server.answers << stream(json("data: {'choices':[{'delta':{'tool_calls':[{'index':0,'id':'x','function':{'name':'list_trials','arguments':'{}'}}]}}]}\n\n"));
+        const qsizetype first = server.requests.size();
+        QVERIFY(ask(u"Again"_s));
+        QVERIFY(error.contains(u"without coming to an answer"_s));
+        QCOMPARE(request(first)["messages"_L1].toArray().size(), 12); // 11 of the first two questions
+        QVERIFY(server.requests.last().contains("last look-up"));
+
+        QString saved;
+        connect(&assistant, &Assistant::saved, this, [&](const QString &, qint64 rows, const QString &e) { saved = e + QString::number(rows); });
+        const QString file = newPath(u".csv"_s);
+        assistant.saveRows({u"query"_s, {{u"sql"_s, u"SELECT plot_barcode, rep FROM plots"_s}}, {}, {}}, file);
+        QVERIFY(QTest::qWaitFor([&] { return !saved.isEmpty(); }, 5000));
+        QCOMPARE(saved, u"48"_s);
+        QCOMPARE(readTable(file).columns, (QStringList{u"plot_barcode"_s, u"rep"_s}));
     }
 
     void reportOfResults()

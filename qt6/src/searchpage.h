@@ -11,6 +11,7 @@ class SearchPage : public Page {
 public:
     explicit SearchPage(Database &db);
     void refresh() override;
+    void open(const Search &search); // shows and runs it
 
 signals:
     void analysisRequested(); // of the subset

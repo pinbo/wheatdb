@@ -22,7 +22,8 @@ struct Undone {}; // the user did not keep the changes
 } // namespace
 
 QStringList Database::manualStep(const QString &sql, const KeepGoing &keepGoing,
-                                 const std::function<bool(const QVariantList &)> &sink)
+                                 const std::function<bool(const QVariantList &)> &sink,
+                                 const std::function<void(const QStringList &)> &columnSink)
 {
     // While the window reacts to the user, nothing else may use the database.
     const std::function<bool()> goOn = [&] {
@@ -57,6 +58,8 @@ QStringList Database::manualStep(const QString &sql, const KeepGoing &keepGoing,
         const QSqlRecord record = query.record();
         for (int i = 0; i < record.count(); ++i)
             columns << record.fieldName(i);
+        if (columnSink)
+            columnSink(columns);
         while (query.next() && sink(rowOf(query, int(columns.size())))) {
             if (++rows % 1000 == 0 && !goOn()) {
                 stopped = true;
@@ -96,7 +99,8 @@ Rows Database::tableColumns()
     )"_s);
 }
 
-void Database::readManually(const QString &sql, const KeepGoing &keepGoing, const RowSink &sink)
+void Database::readManually(const QString &sql, const KeepGoing &keepGoing, const RowSink &sink,
+                            const std::function<void(const QStringList &)> &columns)
 {
     if (m_waiting || m_inTransaction)
         throw Error(u"Another command is still running."_s);
@@ -105,7 +109,7 @@ void Database::readManually(const QString &sql, const KeepGoing &keepGoing, cons
     manualStep(sql, keepGoing, [&sink](const QVariantList &row) {
         sink(row);
         return true;
-    });
+    }, columns);
 }
 
 Database::ManualRun Database::runManually(const QString &script, const KeepGoing &keepGoing,

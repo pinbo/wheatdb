@@ -1,17 +1,13 @@
 #include "assistantpage.h"
 
-#include "aisettings.h"
-#include "keystore.h"
-#include "settings.h"
+#include "aichooser.h"
+#include "askpanel.h"
 #include "trialchooser.h"
 #include "widgets.h"
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDate>
-#include <QDesktopServices>
-#include <QFileDialog>
-#include <QFormLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -24,22 +20,17 @@
 #include <QSpinBox>
 #include <QSplitter>
 #include <QTabWidget>
-#include <QTextDocumentWriter>
 #include <QTextEdit>
 #include <QVBoxLayout>
 
 using namespace Qt::StringLiterals;
-
-static const QString currentKey = u"ai/current"_s;
 
 AssistantPage::AssistantPage(Database &db) : Page(db), m_client(new AiClient(this))
 {
     m_trials = new TrialChooser(db, u"Trials to report on (Cmd/Ctrl-click for several):"_s);
     connect(m_trials, &TrialChooser::changed, this, &AssistantPage::listTraits);
 
-    m_service = new QComboBox;
-    m_service->setMinimumWidth(260);
-    connect(m_service, &QComboBox::activated, this, [this](int i) { appSettings().setValue(currentKey, m_services[i].id); });
+    m_chooser = new AiChooser;
     m_kind = new QComboBox;
     for (const ReportKind &kind : reportKinds())
         m_kind->addItem(kind.name);
@@ -48,15 +39,6 @@ AssistantPage::AssistantPage(Database &db) : Page(db), m_client(new AiClient(thi
     top->addWidget(new QLabel(u"Report:"_s));
     top->addWidget(m_kind);
     top->addStretch();
-    top->addWidget(new QLabel(u"AI:"_s));
-    top->addWidget(m_service);
-    addButton(top, u"AI Settings..."_s, [this] {
-        AiSettingsDialog dialog(appSettings().value(currentKey).toString(), this);
-        if (dialog.exec() == QDialog::Accepted) {
-            appSettings().setValue(currentKey, dialog.currentId());
-            listServices();
-        }
-    });
 
     m_request = new QPlainTextEdit(reportKinds()[0].request);
     m_request->setPlaceholderText(u"What should the report be about, and for whom?"_s);
@@ -132,34 +114,27 @@ AssistantPage::AssistantPage(Database &db) : Page(db), m_client(new AiClient(thi
     splitter->addWidget(right);
     splitter->setStretchFactor(1, 1);
     splitter->setSizes({240, 1000});
+    auto *ask = new AskPanel(db, m_chooser);
+    m_ask = ask;
+    connect(ask, &AskPanel::searchRequested, this, &AssistantPage::searchRequested);
+    auto *parts = new QTabWidget;
+    parts->addTab(ask, u"Ask Questions"_s);
+    parts->addTab(splitter, u"Write a Report"_s);
     auto *layout = new QVBoxLayout(this);
-    layout->addWidget(splitter);
+    layout->addWidget(m_chooser, 0, Qt::AlignRight);
+    layout->addWidget(parts, 1);
 
     connect(m_client, &AiClient::received, this, &AssistantPage::showProgress);
     connect(m_client, &AiClient::finished, this, &AssistantPage::finished);
     connect(m_report, &QTextEdit::textChanged, this, [this] { m_unsaved = !m_report->document()->isEmpty(); });
-    listServices();
+    m_message->setText(u"WheatDB calculates the results. The AI only writes the text."_s);
 }
 
 void AssistantPage::refresh()
 {
+    m_ask->refresh();
     m_trials->refresh();
     listTraits();
-}
-
-void AssistantPage::listServices()
-{
-    m_services = aiProfiles();
-    m_service->clear();
-    const QString current = appSettings().value(currentKey).toString();
-    for (const AiProfile &p : std::as_const(m_services)) {
-        const QUrl url(p.service.url);
-        m_service->addItem(u"%1 (%2)"_s.arg(p.service.name, isThisComputer(url) ? u"on this computer"_s : url.host()), p.id);
-    }
-    m_service->setCurrentIndex(m_services.isEmpty() ? -1 : std::max(0, m_service->findData(current)));
-    m_service->setPlaceholderText(u"Not set up"_s);
-    m_message->setText(m_services.isEmpty() ? u"Choose an AI service or a local program with AI Settings first."_s
-                                            : u"WheatDB calculates the results. The AI only writes the text."_s);
 }
 
 void AssistantPage::listTraits()
@@ -204,37 +179,10 @@ void AssistantPage::showResults()
     m_message->setText(u"The request has about %1 tokens (word parts). Nothing has been sent."_s.arg(QLocale().toString(m_size / 3)));
 }
 
-bool AssistantPage::agreed(AiProfile &profile, const QUrl &address)
-{
-    if (isThisComputer(address) || profile.agreed == address.host())
-        return true;
-    QMessageBox box(QMessageBox::Question, u"Send Results"_s,
-                    u"Send the results of %1 to %2?"_s.arg(m_trials->trials().size() == 1 ? m_trials->firstName()
-                                                               : u"%1 trials"_s.arg(m_trials->trials().size()), address.host()),
-                    QMessageBox::Cancel, this);
-    box.setInformativeText(u"This includes the names and means of lines, trial names and locations, but not the database. The provider's terms "
-                            "tell what happens to the data. The tab What Is Sent shows all of it."_s);
-    QPushButton *send = box.addButton(u"Send"_s, QMessageBox::AcceptRole);
-    auto *always = new QCheckBox(u"Do not ask again for %1"_s.arg(address.host()));
-    box.setCheckBox(always);
-    box.exec();
-    if (box.clickedButton() != send)
-        return false;
-    if (always->isChecked()) {
-        profile.agreed = address.host();
-        saveAiProfiles(m_services);
-    }
-    return true;
-}
-
 void AssistantPage::write()
 {
     if (m_client->isRunning())
         return;
-    if (m_service->currentIndex() < 0) {
-        QMessageBox::information(this, u"Report"_s, u"Set up an AI service or a local program with AI Settings first."_s);
-        return;
-    }
     if (m_request->toPlainText().trimmed().isEmpty()) {
         QMessageBox::information(this, u"Report"_s, u"Write what the report should be about."_s);
         return;
@@ -244,17 +192,16 @@ void AssistantPage::write()
     showResults();
     if (m_results.isEmpty())
         return;
-    AiProfile &profile = m_services[m_service->currentIndex()];
-    if (!attempt(this, u"Report"_s, [&] {
-            m_below->setCurrentIndex(1);
-            if (!agreed(profile, aiAddress(profile.service.url, {})))
-                return;
-            AiService service = profile.service;
-            service.key = storedKey(profile.id);
-            m_client->chat(service, reportInstructions(), reportRequest(m_asked, m_results));
-        }) || !m_client->isRunning())
+    m_below->setCurrentIndex(1);
+    const qsizetype trials = m_trials->trials().size();
+    const AiService service = m_chooser->service(
+        AiChooser::Reports, u"Send the results of %1 to %2?"_s.arg(trials == 1 ? m_trials->firstName().replace(u'%', u' ') : u"%1 trials"_s.arg(trials), u"%1"_s),
+        u"This includes the names and means of lines, trial names and locations, but not the database. The tab What Is Sent shows all of it."_s);
+    if (service.model.isEmpty()
+        || !attempt(this, u"Report"_s, [&] { m_client->chat(service, reportInstructions(), reportRequest(m_asked, m_results)); })
+        || !m_client->isRunning())
         return;
-    m_model = profile.service.model;
+    m_model = service.model;
     m_addTables = m_tables->isChecked();
     m_report->clear();
     m_report->setReadOnly(true);
@@ -332,31 +279,9 @@ void AssistantPage::showReport(const QString &markdown)
 
 void AssistantPage::saveReport()
 {
-    const QString pdf = u"PDF (*.pdf)"_s, word = u"Document for Word or LibreOffice (*.odt)"_s, markdown = u"Markdown (*.md)"_s;
-    QString name = m_trials->trials().size() == 1 ? m_trials->firstName() + u" report"_s : u"Report"_s;
-    QString chosen = pdf;
-    QString path = QFileDialog::getSaveFileName(this, u"Save Report"_s, name.replace(u'/', u'_') + u".pdf"_s,
-                                                QStringList{pdf, word, markdown}.join(u";;"_s), &chosen);
+    const QString path = saveDocument(this, *m_report->document(), m_trials->trials().size() == 1 ? m_trials->firstName() + u" report"_s : u"Report"_s);
     if (path.isEmpty())
-        return;
-    const QString suffix = QFileInfo(path).suffix().toLower();
-    if (!attempt(this, u"Save Error"_s, [&] {
-            if (suffix == "pdf"_L1) {
-                const std::unique_ptr<QTextDocument> copy(m_report->document()->clone());
-                QFont font = copy->defaultFont();
-                font.setPointSizeF(8); // the tables are wide
-                copy->setDefaultFont(font);
-                writePdf(*copy, path, name);
-                return;
-            }
-            if (suffix != "odt"_L1 && suffix != "md"_L1)
-                throw Error(u"Use a name that ends with .pdf, .odt or .md."_s);
-            QTextDocumentWriter writer(path, suffix == "odt"_L1 ? "ODF" : "markdown");
-            if (!writer.write(m_report->document()))
-                throw Error(u"The file could not be written:\n"_s + path);
-        }))
         return;
     m_unsaved = false;
     m_message->setText(u"Saved in "_s + path);
-    QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }

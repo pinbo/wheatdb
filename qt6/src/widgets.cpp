@@ -6,6 +6,8 @@
 #include <QFileInfo>
 #include <QPdfWriter>
 #include <QTextDocument>
+#include <QTextDocumentWriter>
+#include <QUrl>
 #include <QTextFrame>
 #include <QTextTable>
 #include <QApplication>
@@ -13,6 +15,7 @@
 #include <QComboBox>
 #include <QCompleter>
 #include <QDate>
+#include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -75,6 +78,35 @@ void writePdf(QTextDocument &document, const QString &path, const QString &title
     document.print(&writer);
     if (!QFileInfo(path).size())
         throw Error(u"The file could not be written:\n"_s + path);
+}
+
+QString saveDocument(QWidget *parent, const QTextDocument &document, const QString &name)
+{
+    const QString pdf = u"PDF (*.pdf)"_s, word = u"Document for Word or LibreOffice (*.odt)"_s, markdown = u"Markdown (*.md)"_s;
+    QString chosen = pdf;
+    const QString path = QFileDialog::getSaveFileName(parent, u"Save"_s, QString(name).replace(u'/', u'_') + u".pdf"_s,
+                                                      QStringList{pdf, word, markdown}.join(u";;"_s), &chosen);
+    if (path.isEmpty())
+        return {};
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (!attempt(parent, u"Save Error"_s, [&] {
+            if (suffix == "pdf"_L1) {
+                const std::unique_ptr<QTextDocument> copy(document.clone());
+                QFont font = copy->defaultFont();
+                font.setPointSizeF(8); // the tables are wide
+                copy->setDefaultFont(font);
+                writePdf(*copy, path, name);
+                return;
+            }
+            if (suffix != "odt"_L1 && suffix != "md"_L1)
+                throw Error(u"Use a name that ends with .pdf, .odt or .md."_s);
+            QTextDocumentWriter writer(path, suffix == "odt"_L1 ? "ODF" : "markdown");
+            if (!writer.write(&document))
+                throw Error(u"The file could not be written:\n"_s + path);
+        }))
+        return {};
+    QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    return path;
 }
 
 void styleTables(QTextDocument *document)

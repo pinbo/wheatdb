@@ -351,12 +351,15 @@ public:
     using KeepGoing = std::function<bool()>; // called often, false stops the command
     ManualRun runManually(const QString &script, const KeepGoing &keepGoing,
                           const std::function<bool(const ManualRun &)> &keep);
-    void readManually(const QString &sql, const KeepGoing &keepGoing, const RowSink &sink); // cannot change anything
+    // Cannot change anything. The columns are passed on before the first row, also if there is none.
+    void readManually(const QString &sql, const KeepGoing &keepGoing, const RowSink &sink,
+                      const std::function<void(const QStringList &)> &columns = {});
 
 private:
     // Returns the columns. Stops reading when sink returns false.
     QStringList manualStep(const QString &sql, const KeepGoing &keepGoing,
-                           const std::function<bool(const QVariantList &)> &sink);
+                           const std::function<bool(const QVariantList &)> &sink,
+                           const std::function<void(const QStringList &)> &columnSink = {});
     QHash<QString, QString> structure(); // commands that made the tables and other objects, by name
     static QVariantList rowOf(const QSqlQuery &query, int columns);
     QSqlQuery run(const QString &sql, const QVariantList &values = {}, qint64 *logged = nullptr);
@@ -386,3 +389,5 @@ private:
     SqlLog m_log;
     Subset m_subset;
 };
+
+QStringList foundColumns(const Database::SearchResult &found); // of the rows without the id

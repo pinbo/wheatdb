@@ -6,21 +6,25 @@
 
 #include <QElapsedTimer>
 
+class AiChooser;
+class AskPanel;
 class QPlainTextEdit;
 class QSpinBox;
 class QTabWidget;
 class QTextEdit;
 class TrialChooser;
 
-// Lets an AI write a report on the results that WheatDB calculated.
+// Questions to an AI, and reports it writes on the results that WheatDB calculated.
 class AssistantPage : public Page {
     Q_OBJECT
 public:
     explicit AssistantPage(Database &db);
     void refresh() override;
 
+signals:
+    void searchRequested(const Search &search);
+
 private:
-    void listServices();
     void listTraits();
     void showResults(); // calculates what would be sent
     void write();
@@ -29,12 +33,11 @@ private:
     void showReport(const QString &markdown);
     void saveReport();
     ReportScope scope() const;
-    bool agreed(AiProfile &profile, const QUrl &address);
 
     AiClient *m_client;
     TrialChooser *m_trials;
-    QList<AiProfile> m_services;
-    QComboBox *m_service;
+    AiChooser *m_chooser;
+    AskPanel *m_ask;
     QComboBox *m_kind;
     QPlainTextEdit *m_request;
     QComboBox *m_order;

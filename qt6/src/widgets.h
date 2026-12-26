@@ -19,6 +19,8 @@ void showResult(QWidget *parent, const QString &title, const QString &text, cons
 
 // On landscape pages, for wide tables. Text is black whatever the colors of the screen are.
 void writePdf(QTextDocument &document, const QString &path, const QString &title);
+// Asks for a file and saves as PDF, OpenDocument or Markdown. Returns the path, empty if nothing was saved.
+QString saveDocument(QWidget *parent, const QTextDocument &document, const QString &name);
 void styleTables(QTextDocument *document); // thin lines around all cells
 
 QString spreadsheetFilter(); // for file dialogs
