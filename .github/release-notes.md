@@ -1,3 +1,11 @@
+## What's new in 0.2.1
+- **Pictures:** lines, plots and trials can have pictures, with a date and a note. *File > Import > Pictures of Plots* adds a whole folder and matches the files to plots by barcode.
+- **Drag files into the app:** drop a database on any tab to open it, or a spreadsheet on Trials & Plots, Germplasm, Locations or Marker Data to import it. Plot pictures can be dropped on Trials & Plots. The import windows and the Pictures window take files too.
+
+**Before you update:** the first time 0.2.1 opens a database from an older version, it makes a backup in the folder `Backups` beside it and then updates it. WheatDB 0.1.9 and older cannot open the updated database, so update all computers that use it.
+
+**Pictures are kept in a folder beside the database**, such as `master_wheat_pictures`. Keep the two together when you copy or move the database yourself.
+
 ## Install on a Mac
 For Macs with Intel or Apple silicon and macOS 12 or later.
 
