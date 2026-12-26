@@ -73,7 +73,7 @@ AiSettingsDialog::AiSettingsDialog(const QString &currentId, QWidget *parent)
     form->addRow(u"Model:"_s, model);
     layout->addWidget(m_form);
 
-    auto *note = new QLabel(keysAreKept ? u"API keys are kept in the keychain of macOS. Programs on this computer usually need none."_s
+    auto *note = new QLabel(keysAreKept ? u"API keys are kept in the keychain of macOS or the Credential Manager of Windows. Programs on this computer usually need none."_s
                                         : u"API keys are forgotten when WheatDB is closed. Programs on this computer usually need none."_s);
     note->setWordWrap(true);
     layout->addWidget(note);

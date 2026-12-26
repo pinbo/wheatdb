@@ -21,8 +21,8 @@ Assistant::~Assistant()
     *m_stop = true;
     disconnect(m_client, nullptr, this, nullptr);
     for (QThread *thread : std::as_const(m_threads))
-        thread->wait();
-    qDeleteAll(m_threads);
+        if (thread->wait(5000)) // otherwise it goes on until the program ends, and nobody gets the result
+            delete thread;
 }
 
 QString Assistant::instructions()

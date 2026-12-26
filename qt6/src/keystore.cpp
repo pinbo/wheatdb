@@ -4,6 +4,9 @@
 
 #ifdef Q_OS_MACOS
 #include <Security/Security.h>
+#elif defined(Q_OS_WIN)
+#include <windows.h>
+#include <wincred.h>
 #else
 #include <QHash>
 #endif
@@ -73,6 +76,49 @@ void storeKey(const QString &id, const QString &key)
     CFDictionarySetValue(query.items, kSecValueData, data);
     CFRelease(data);
     check(SecItemAdd(query.items, nullptr));
+}
+
+#elif defined(Q_OS_WIN)
+
+static std::wstring target(const QString &id)
+{
+    return (u"WheatDB AI "_s + id).toStdWString();
+}
+
+static void check(BOOL done)
+{
+    if (const DWORD error = done ? ERROR_SUCCESS : GetLastError(); error != ERROR_SUCCESS && error != ERROR_NOT_FOUND)
+        throw Error(u"The Credential Manager of Windows did not give or keep the API key: "_s + qt_error_string(int(error)));
+}
+
+QString storedKey(const QString &id)
+{
+    PCREDENTIALW found = nullptr;
+    check(CredReadW(target(id).c_str(), CRED_TYPE_GENERIC, 0, &found));
+    if (!found)
+        return {};
+    const QString key = QString::fromUtf8(reinterpret_cast<const char *>(found->CredentialBlob), qsizetype(found->CredentialBlobSize));
+    CredFree(found);
+    return key;
+}
+
+void storeKey(const QString &id, const QString &key)
+{
+    std::wstring name = target(id);
+    if (key.isEmpty()) {
+        check(CredDeleteW(name.c_str(), CRED_TYPE_GENERIC, 0));
+        return;
+    }
+    QByteArray data = key.toUtf8();
+    std::wstring user = L"WheatDB";
+    CREDENTIALW credential = {};
+    credential.Type = CRED_TYPE_GENERIC;
+    credential.TargetName = name.data();
+    credential.UserName = user.data();
+    credential.CredentialBlob = reinterpret_cast<LPBYTE>(data.data());
+    credential.CredentialBlobSize = DWORD(data.size());
+    credential.Persist = CRED_PERSIST_LOCAL_MACHINE;
+    check(CredWriteW(&credential, 0));
 }
 
 #else

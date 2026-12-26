@@ -258,7 +258,7 @@ WheatDB calculates the results of the selected trials, and the AI only writes th
   markers only if you tick them. For a report it never gets the database, and cannot change anything.
 - With a service on the internet, these results go to that company. The app asks before the first time. With a program on this
   computer they stay here.
-- API keys are kept in the keychain of macOS, not in a file. macOS may ask you to allow it, also after an update of WheatDB.
+- API keys are kept in the keychain of macOS or the Credential Manager of Windows, not in a file. macOS may ask you to allow it, also after an update of WheatDB.
 - The result tables are added by WheatDB, so they are exact. Numbers in the text that are not in the results are listed above
   the report. This finds made-up numbers, but not a right number at the wrong line, or a wrong conclusion.
 - A local model needs a context length of at least 8,000 tokens, more with many lines. Some programs drop the start of a long
@@ -353,6 +353,11 @@ cmake -S . -B build && cmake --build build -j8 && ctest --test-dir build
 ```bash
 cmake --install build --prefix dist
 ```
+
+GitHub builds and tests the app for Macs with Intel and Apple silicon and for Windows after each change
+(`.github/workflows/build.yml`, results in the *Actions* tab of the repository). A tag such as `v0.2.0` also makes a draft of
+a release with the files. These builds use the Qt of qt.io, which has its own SQLite: there, *Stop* only ends an SQL command
+once it gives rows.
 
 Requires Qt 6.5 or later. Labels need the `typst` program. Database upgrades are in `migrations/`
 and are applied when the app opens an older database, after an automatic backup.

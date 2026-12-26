@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(WheatDB VERSION 0.1.8 LANGUAGES CXX)
+project(WheatDB VERSION 0.1.9 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -49,10 +49,22 @@ target_link_libraries(wheatcore
     PRIVATE Qt6::CorePrivate Qt6::GuiPrivate)
 
 # To stop a long query, SQLite is called directly. That needs the library the Qt driver uses, which is the
-# one of the system on macOS. Elsewhere, only the reading of rows can be stopped.
+# one of the system with the Qt of Homebrew. The Qt of qt.io has its own, and calling another library with its
+# database would crash. There, only the reading of rows can be stopped.
 if(APPLE)
-    target_link_libraries(wheatcore PRIVATE sqlite3 "-framework Security")
-    target_compile_definitions(wheatcore PRIVATE HAVE_SYSTEM_SQLITE)
+    target_link_libraries(wheatcore PRIVATE "-framework Security")
+    set(SQLITE_DRIVER "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_PLUGINS}/sqldrivers/libqsqlite.dylib")
+    set(SQLITE_DRIVER_LIBRARIES "")
+    if(EXISTS "${SQLITE_DRIVER}")
+        execute_process(COMMAND otool -L "${SQLITE_DRIVER}" OUTPUT_VARIABLE SQLITE_DRIVER_LIBRARIES)
+    endif()
+    if(SQLITE_DRIVER_LIBRARIES MATCHES "/usr/lib/libsqlite3")
+        target_link_libraries(wheatcore PRIVATE sqlite3)
+        target_compile_definitions(wheatcore PUBLIC HAVE_SYSTEM_SQLITE)
+        message(STATUS "Long SQL commands can be stopped")
+    endif()
+elseif(WIN32)
+    target_link_libraries(wheatcore PRIVATE advapi32)
 endif()
 
 # The first version of the database, and the upgrades applied on top of it, in order.
@@ -91,6 +103,9 @@ qt_add_executable(WheatDB
     src/widgets.cpp src/widgets.h
     icon/wheatdb.icns
 )
+if(WIN32)
+    target_sources(WheatDB PRIVATE icon/wheatdb.rc)
+endif()
 set_source_files_properties(icon/wheatdb.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 qt_add_resources(WheatDB "icon" PREFIX "/" FILES icon/wheatdb.png)
 target_link_libraries(WheatDB PRIVATE wheatcore Qt6::Widgets)
@@ -108,9 +123,15 @@ include(GNUInstallDirs)
 install(TARGETS WheatDB
     BUNDLE DESTINATION .
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(WIN32) # the libraries of the compiler as files beside the program, instead of an installer
+    set(DEPLOY_OPTIONS NO_COMPILER_RUNTIME)
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ${CMAKE_INSTALL_BINDIR})
+    include(InstallRequiredSystemLibraries)
+endif()
 qt_generate_deploy_app_script(TARGET WheatDB
     OUTPUT_SCRIPT deploy_script
-    NO_UNSUPPORTED_PLATFORM_ERROR)
+    NO_UNSUPPORTED_PLATFORM_ERROR
+    ${DEPLOY_OPTIONS})
 install(SCRIPT ${deploy_script})
 if(APPLE)
     install(CODE "execute_process(COMMAND \"${CMAKE_COMMAND}\" \"-DAPP=\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/WheatDB.app\"

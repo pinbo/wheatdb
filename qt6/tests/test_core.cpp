@@ -3,6 +3,7 @@
 #include "comparison.h"
 #include "database.h"
 #include "fieldbookapp.h"
+#include "keystore.h"
 #include "linereport.h"
 #include "report.h"
 #include "rrunner.h"
@@ -931,8 +932,10 @@ private slots:
                                 "WITH a AS (SELECT 1) UPDATE OR IGNORE plots SET rep = 9", "", "SELECT nothing FROM nowhere"})
             QVERIFY2(!error(u"query"_s, QByteArray("{\"sql\":\"") + bad + "\"}").isEmpty(), bad);
         QCOMPARE(value(db.path(), u"SELECT COUNT(*) || '-' || MAX(rep) FROM plots"_s).toString(), u"48-2"_s);
+#ifdef HAVE_SYSTEM_SQLITE
         QVERIFY_THROWS_EXCEPTION(Error, runLookup(db, u"query"_s, {{u"sql"_s, u"WITH RECURSIVE a(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM a) SELECT COUNT(*) FROM a"_s}},
                                                   [n = 0]() mutable { return ++n < 5; }));
+#endif
 
         // Long results: the model gets a part, the file all
         Rows all;
@@ -1026,6 +1029,18 @@ private slots:
         QCOMPARE(saved, u"48"_s);
         QCOMPARE(readTable(file).columns, (QStringList{u"plot_barcode"_s, u"rep"_s}));
     }
+
+#ifdef Q_OS_WIN // elsewhere it would touch the keychain of the user
+    void keys()
+    {
+        const QString id = u"test-of-wheatdb"_s;
+        storeKey(id, u"kéy"_s);
+        QCOMPARE(storedKey(id), u"kéy"_s);
+        storeKey(id, {});
+        QCOMPARE(storedKey(id), QString());
+        storeKey(id, {});
+    }
+#endif
 
     void reportOfResults()
     {
@@ -2025,6 +2040,7 @@ private slots:
 
         // Long commands can be stopped, also before they give a row.
         const QString numbers = u"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n%1) "_s;
+#ifdef HAVE_SYSTEM_SQLITE
         for (const QString &sql : {numbers.arg(QString()) + u"SELECT count(*) FROM n"_s,
                                    u"DELETE FROM germplasm; "_s + numbers.arg(QString()) + u"SELECT max(i) FROM n"_s}) {
             int calls = 0;
@@ -2035,6 +2051,7 @@ private slots:
                 QVERIFY(e.message().contains(u"Stopped."_s));
             }
         }
+#endif
         QCOMPARE(lines(), 3);
         run = db.runManually(numbers.arg(u" WHERE i < 20000"_s) + u"SELECT i FROM n"_s, go, never);
         QVERIFY(run.moreRows && run.rows.size() == Database::rowLimit);

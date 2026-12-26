@@ -1,0 +1,120 @@
+# Builds the app for Macs (Intel and Apple silicon) and Windows, and tests it. The results are at the bottom of the
+# page of each run. For a tag such as v0.2.0, they are also put into a draft of a release.
+name: Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["qt6/**", "!**.md", ".github/workflows/build.yml"]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  QT_VERSION: 6.8.3
+  AQT_VERSION: 3.3.0
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: macOS, os: macos-15, qt: "mac desktop", kit: clang_64, folder: macos,
+             options: "-DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64;arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0"}
+          - {system: Windows, os: windows-2022, qt: "windows desktop", kit: win64_msvc2022_64, folder: msvc2022_64,
+             options: "-A x64"}
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: qt6
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Qt
+        run: |
+          python3 -m venv "$RUNNER_TEMP/aqt" || python -m venv "$RUNNER_TEMP/aqt"
+          source "$RUNNER_TEMP/aqt/bin/activate" 2>/dev/null || source "$RUNNER_TEMP/aqt/Scripts/activate"
+          pip install -q "aqtinstall==$AQT_VERSION"
+          cd "$RUNNER_TEMP"
+          python -m aqt install-qt ${{ matrix.qt }} "$QT_VERSION" ${{ matrix.kit }} --outputdir Qt
+          python -c "import os; print(os.path.abspath('Qt/$QT_VERSION/${{ matrix.folder }}/bin'))" >> "$GITHUB_PATH"
+          python -c "import os; print('QT_FOLDER=' + os.path.abspath('Qt/$QT_VERSION/${{ matrix.folder }}').replace(os.sep, '/'))" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_PREFIX_PATH="$QT_FOLDER" ${{ matrix.options }} 2>&1 | tee log.txt
+          cmake --build build --config Release --parallel 4 2>&1 | tee -a log.txt
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure --timeout 600 2>&1 | tee log.txt
+
+      - name: Test on Intel
+        if: matrix.system == 'macOS'
+        run: |
+          arch -x86_64 build/test_core 2>&1 | tee log.txt
+          arch -x86_64 build/test_table -platform offscreen 2>&1 | tee -a log.txt
+
+      - name: Package
+        run: |
+          cmake --install build --config Release --prefix package/WheatDB 2>&1 | tee log.txt
+          version=$(sed -n 's/^project(WheatDB VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          mkdir -p out
+          if [ "$RUNNER_OS" = macOS ]; then
+            codesign --verify --deep --strict package/WheatDB/WheatDB.app
+            lipo -archs package/WheatDB/WheatDB.app/Contents/MacOS/WheatDB
+            ditto -c -k --keepParent --norsrc package/WheatDB/WheatDB.app "out/WheatDB-$version-macOS.zip"
+          else
+            cp ../LICENSE package/WheatDB/LICENSE.txt
+            (cd package && 7z a -bso0 "../out/WheatDB-$version-Windows-x64.zip" WheatDB)
+          fi
+          du -sm package/WheatDB
+          ls -l out
+
+      - name: Start the packaged app without the installed Qt
+        run: |
+          mv "$QT_FOLDER" "$QT_FOLDER-away"
+          if [ "$RUNNER_OS" = macOS ]; then app=package/WheatDB/WheatDB.app/Contents/MacOS/WheatDB; else app=package/WheatDB/bin/WheatDB.exe; fi
+          "$app" init --db "$RUNNER_TEMP/new.sqlite"
+          test -s "$RUNNER_TEMP/new.sqlite"
+          "$app" & pid=$!
+          sleep 10
+          kill -0 $pid # it is still running
+          kill $pid || true
+
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          PYTHONIOENCODING=utf-8; export PYTHONIOENCODING
+          grep -nE "error|FAIL|Error|fatal" -A3 log.txt | head -60 > short.txt || true
+          $(command -v python3 || command -v python) -c "print('::error::' + open('short.txt', encoding='utf-8', errors='replace').read()[:3500].replace('%', '%25').replace('\n', '%0A'))"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: WheatDB-${{ matrix.system }}
+          path: qt6/out/*.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - name: Draft of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { cat .github/release-notes.md; echo; echo '```'; (cd files && sha256sum *.zip); echo '```'; } > notes.md
+          gh release create "$GITHUB_REF_NAME" files/*.zip --draft --verify-tag --title "WheatDB ${GITHUB_REF_NAME#v}" --notes-file notes.md
