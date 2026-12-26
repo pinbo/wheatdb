@@ -42,7 +42,7 @@ class GermplasmPage : public Page {
 public:
     explicit GermplasmPage(Database &db);
     void refresh() override;
-    void importAccessions();
+    void importAccessions(const QString &file = {}); // asks for one if it is empty
 
 signals:
     void newTrialRequested(const QList<qint64> &germplasmIds);
@@ -103,7 +103,7 @@ public:
     void refresh() override;
 
 private:
-    void importPlate();
+    void importPlate(QString file = {});
     void paintCalls();
 
     QLineEdit *m_search;
@@ -122,7 +122,7 @@ public:
 
 private:
     void edit(qint64 id); // 0 adds a record
-    void importLocations();
+    void importLocations(QString file = {});
 
     Kind m_kind;
     QString m_tableName;

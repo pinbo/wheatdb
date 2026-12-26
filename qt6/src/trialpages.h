@@ -49,10 +49,11 @@ public:
     explicit TrialsPage(Database &db);
     void refresh() override;
     void newTrial(const QList<qint64> &germplasmIds);
-    void importTrial(bool intoSelected);
-    void importPhenotypes();
-    void importFieldBookApp();
-    void importPictures(); // of plots, from a folder
+    // These ask for a file if none is given.
+    void importTrial(bool intoSelected, const QString &file = {});
+    void importPhenotypes(const QString &file = {});
+    void importFieldBookApp(QString path = {});
+    void importPictures(const QStringList &paths = {}); // of plots, files or folders
     void showPlot(qint64 trialId, qint64 plotId);
 
 private:
@@ -62,6 +63,7 @@ private:
     void drawMap();
     void saveCell(QTableWidgetItem *item);
     void showCellMenu(const QPoint &position);
+    void chooseImport(const QString &file); // what a dropped file is
     void showPlotPictures(qint64 plotId);
     void addTraitColumn();
     void editTrial();

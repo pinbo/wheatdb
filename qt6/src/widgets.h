@@ -25,6 +25,18 @@ void styleTables(QTextDocument *document); // thin lines around all cells
 
 QString spreadsheetFilter(); // for file dialogs
 
+struct DroppedKinds {
+    QStringList suffixes = {}; // in lower case, empty for all files
+    bool several = false;
+    bool folders = false;
+};
+DroppedKinds oneSpreadsheet();
+
+// Lets files be dragged into a window or page, anywhere, also onto its text boxes. Meanwhile the hint is shown.
+// The action runs after the drop has ended, so that it may open windows.
+void acceptFiles(QWidget *target, const QString &hint, const DroppedKinds &kinds,
+                 const std::function<void(const QStringList &)> &action);
+
 QLineEdit *searchBox(const QString &placeholder);
 
 // Column headers with a filter box under each.

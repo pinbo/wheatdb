@@ -60,7 +60,7 @@ ImportTrialDialog::ImportTrialDialog(Database &db, const TrialInfo *intoTrial, Q
 
     m_file = new QLineEdit;
     m_file->setReadOnly(true);
-    m_file->setPlaceholderText(u"Choose an .xlsx, .xls or .csv file"_s);
+    m_file->setPlaceholderText(u"Choose an .xlsx, .xls or .csv file, or drag it here"_s);
     auto *browse = new QPushButton(u"Browse..."_s);
     connect(browse, &QPushButton::clicked, this, &ImportTrialDialog::pickFile);
     m_sheet = new QComboBox;
@@ -212,6 +212,7 @@ ImportTrialDialog::ImportTrialDialog(Database &db, const TrialInfo *intoTrial, Q
         button->setAutoDefault(false);
     listTemplates({});
     updateMatches();
+    acceptFiles(this, u"Drop the trial file here"_s, oneSpreadsheet(), [this](const QStringList &files) { openFile(files.constFirst()); });
 }
 
 void ImportTrialDialog::pickFile()

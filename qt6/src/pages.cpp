@@ -13,6 +13,7 @@
 #include <QComboBox>
 #include <QDate>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -163,6 +164,8 @@ GermplasmPage::GermplasmPage(Database &db) : Page(db)
     layout->addLayout(filters);
     layout->addWidget(splitter, 1);
     layout->addLayout(actions);
+    acceptFiles(this, u"Drop a file here to import accessions"_s, oneSpreadsheet(),
+                [this](const QStringList &files) { importAccessions(files.constFirst()); });
 }
 
 void GermplasmPage::refresh()
@@ -266,9 +269,12 @@ void GermplasmPage::listLines()
     });
 }
 
-void GermplasmPage::importAccessions()
+void GermplasmPage::importAccessions(const QString &file)
 {
-    if (ColumnImportDialog(m_db, ColumnImportDialog::Accessions, this).exec() == QDialog::Accepted)
+    ColumnImportDialog dialog(m_db, ColumnImportDialog::Accessions, this);
+    if (!file.isEmpty() && !dialog.openFile(file))
+        return;
+    if (dialog.exec() == QDialog::Accepted)
         emit changed();
 }
 
@@ -621,6 +627,10 @@ MarkersPage::MarkersPage(Database &db) : Page(db)
     filters->addWidget(countLabel(m_table));
     auto *actions = new QHBoxLayout;
     addButton(actions, u"Import KASP Plate..."_s, [this] { importPlate(); });
+    acceptFiles(this, u"Drop a file here to import a KASP plate"_s, oneSpreadsheet(), [this](const QStringList &files) {
+        if (confirm(u"Import KASP Plate"_s, u"Import marker calls from %1?"_s.arg(QFileInfo(files.constFirst()).fileName())))
+            importPlate(files.constFirst());
+    });
     actions->addWidget(new QLabel(u"Green: favorable allele. Yellow: mixed. Red: unfavorable."_s));
     actions->addStretch();
     addButton(actions, u"Export CSV..."_s, [this] { m_table->exportCsv(u"marker_calls.csv"_s); });
@@ -694,10 +704,10 @@ void MarkersPage::paintCalls()
     }
 }
 
-void MarkersPage::importPlate()
+void MarkersPage::importPlate(QString file)
 {
-    const QString file = QFileDialog::getOpenFileName(this, u"Select KASP Plate CSV/Excel"_s, {},
-                                                      spreadsheetFilter());
+    if (file.isEmpty())
+        file = QFileDialog::getOpenFileName(this, u"Select KASP Plate CSV/Excel"_s, {}, spreadsheetFilter());
     if (file.isEmpty())
         return;
     int count = 0;
@@ -721,8 +731,13 @@ ListPage::ListPage(Database &db, Kind kind) : Page(db), m_kind(kind)
         if (const qint64 id = oneSelected(m_table))
             edit(id);
     });
-    if (kind == Locations)
+    if (kind == Locations) {
         addButton(actions, u"Import Locations..."_s, [this] { importLocations(); });
+        acceptFiles(this, u"Drop a file here to import locations"_s, oneSpreadsheet(), [this](const QStringList &files) {
+            if (confirm(u"Import Locations"_s, u"Add or update locations from %1?"_s.arg(QFileInfo(files.constFirst()).fileName())))
+                importLocations(files.constFirst());
+        });
+    }
     actions->addStretch();
     addButton(actions, u"Delete..."_s, [this] {
         const qint64 id = oneSelected(m_table);
@@ -797,10 +812,10 @@ void ListPage::edit(qint64 id)
         emit changed();
 }
 
-void ListPage::importLocations()
+void ListPage::importLocations(QString file)
 {
-    const QString file = QFileDialog::getOpenFileName(this, u"Import Locations"_s, {},
-                                                      spreadsheetFilter());
+    if (file.isEmpty())
+        file = QFileDialog::getOpenFileName(this, u"Import Locations"_s, {}, spreadsheetFilter());
     if (file.isEmpty())
         return;
     int count = 0;

@@ -3,7 +3,11 @@
 #include "fieldmap.h"
 #include "widgets.h"
 
+#include <QDialog>
+#include <QDropEvent>
+#include <QLabel>
 #include <QLineEdit>
+#include <QMimeData>
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -49,6 +53,68 @@ class TestTable : public QObject {
     QTemporaryDir m_dir;
 
 private slots:
+    void droppedFiles()
+    {
+        QTemporaryDir folder;
+        const auto file = [&](const QString &name) {
+            QFile f(folder.filePath(name));
+            if (!f.open(QIODevice::WriteOnly))
+                qFatal("cannot write test file");
+            return f.fileName();
+        };
+        const QString csv = file(u"a.CSV"_s), other = file(u"b.csv"_s), text = file(u"c.txt"_s);
+        QWidget window;
+        QLineEdit name(&window); // takes text itself
+        QLineEdit outside;
+        QStringList got, all;
+        acceptFiles(&window, u"Drop"_s, oneSpreadsheet(), [&](const QStringList &files) { got += files; });
+        acceptFiles(&window, u"Drop all"_s, {{u"txt"_s}, true, true}, [&](const QStringList &files) { all += files; });
+        window.show();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+        using Position = QPointF;
+#else
+        using Position = QPoint;
+#endif
+        // Returns whether the files were taken
+        const auto drag = [](QWidget &onto, const QStringList &paths) {
+            QMimeData data;
+            QList<QUrl> urls;
+            for (const QString &path : paths)
+                urls << QUrl::fromLocalFile(path);
+            data.setUrls(urls);
+            QDragEnterEvent enter(Position(5, 5), Qt::CopyAction | Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier);
+            enter.ignore();
+            QApplication::sendEvent(&onto, &enter);
+            const bool taken = enter.isAccepted();
+            QDropEvent drop(QPointF(5, 5), Qt::CopyAction | Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier);
+            if (taken)
+                QApplication::sendEvent(&onto, &drop);
+            QApplication::processEvents();
+            return taken;
+        };
+        QVERIFY(drag(window, {csv}));
+        QVERIFY(drag(name, {other})); // not as text
+        QCOMPARE(got, (QStringList{csv, other}));
+        QVERIFY(name.text().isEmpty());
+        for (const QLabel *hint : window.findChildren<QLabel *>())
+            QVERIFY(hint->isHidden());
+        got.clear();
+        QVERIFY(!drag(window, {csv, other})); // only one is possible
+        QVERIFY(!drag(window, {csv, text}));
+        drag(outside, {csv});
+        QVERIFY(got.isEmpty() && all.isEmpty());
+        QVERIFY(drag(window, {text, folder.path()}));
+        QCOMPARE(all, (QStringList{text, folder.path()}));
+        // Not behind another window that waits for an answer
+        QDialog question;
+        question.setModal(true);
+        question.show();
+        QVERIFY(!drag(window, {csv}));
+        question.close();
+        QVERIFY(drag(window, {csv}));
+        QCOMPARE(got, QStringList{csv});
+    }
+
     void sameAsWholeList()
     {
         DataTable whole, part;

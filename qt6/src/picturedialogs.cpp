@@ -7,7 +7,6 @@
 #include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QDirIterator>
-#include <QDragEnterEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -17,7 +16,7 @@
 #include <QListWidget>
 #include <QLocale>
 #include <QMessageBox>
-#include <QMimeData>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QProgressDialog>
 #include <QPushButton>
@@ -134,7 +133,6 @@ PicturesDialog::PicturesDialog(Database &db, PictureOf kind, qint64 id, const QS
 {
     setWindowTitle(u"Pictures of %1 %2"_s.arg(kind == PictureOf::Line ? u"Line"_s : kind == PictureOf::Plot ? u"Plot"_s : u"Trial"_s, name));
     resize(940, 680);
-    setAcceptDrops(true);
     m_pool.setMaxThreadCount(2);
 
     m_count = new QLabel;
@@ -148,8 +146,8 @@ PicturesDialog::PicturesDialog(Database &db, PictureOf kind, qint64 id, const QS
     m_list->setWordWrap(true);
     m_list->setUniformItemSizes(true);
     m_list->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    m_list->setAcceptDrops(false); // the window takes them
-    m_list->viewport()->setAcceptDrops(false);
+    // Also those that cannot be used, to say why
+    acceptFiles(this, u"Drop pictures here to add them"_s, {{}, true}, [this](const QStringList &files) { add(files); });
     connect(m_list, &QListWidget::itemActivated, this, &PicturesDialog::openPicture);
     connect(m_list, &QListWidget::itemDoubleClicked, this, &PicturesDialog::openPicture);
 
@@ -334,26 +332,6 @@ void PicturesDialog::removeSelected()
     }
 }
 
-void PicturesDialog::dragEnterEvent(QDragEnterEvent *event)
-{
-    if (event->mimeData()->hasUrls())
-        event->acceptProposedAction();
-}
-
-void PicturesDialog::dropEvent(QDropEvent *event)
-{
-    QStringList files;
-    for (const QUrl &url : event->mimeData()->urls()) {
-        if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile())
-            files << url.toLocalFile();
-    }
-    event->setDropAction(Qt::CopyAction); // the program they come from must not remove them
-    event->accept();
-    // After the drop has ended, as messages may follow
-    if (!files.isEmpty())
-        QMetaObject::invokeMethod(this, [this, files] { add(files); }, Qt::QueuedConnection);
-}
-
 // ---- PictureViewer ----
 
 PictureViewer::PictureViewer(const Database &db, const QList<Picture> &pictures, qsizetype current, QWidget *parent)
@@ -470,7 +448,7 @@ bool PictureViewer::eventFilter(QObject *object, QEvent *event)
 
 // ---- PictureImportDialog ----
 
-PictureImportDialog::PictureImportDialog(Database &db, const QString &folder, QWidget *parent) : QDialog(parent), m_db(db)
+PictureImportDialog::PictureImportDialog(Database &db, const QStringList &paths, QWidget *parent) : QDialog(parent), m_db(db)
 {
     setWindowTitle(u"Import Pictures of Plots"_s);
     resize(760, 560);
@@ -481,15 +459,23 @@ PictureImportDialog::PictureImportDialog(Database &db, const QString &folder, QW
     QSet<QString> trials;
     QSet<qint64> plots;
     qsizetype unknown = 0;
-    QDirIterator files(folder, QDir::Files, QDirIterator::Subdirectories);
-    while (files.hasNext()) {
-        const QFileInfo file(files.next());
+    QFileInfoList files;
+    for (const QString &path : paths) {
+        if (!QFileInfo(path).isDir()) {
+            files << QFileInfo(path);
+            continue;
+        }
+        QDirIterator folder(path, QDir::Files, QDirIterator::Subdirectories);
+        while (folder.hasNext())
+            files << QFileInfo(folder.next());
+    }
+    for (const QFileInfo &file : std::as_const(files)) {
         if (!suffixes.contains(file.suffix().toLower()))
             continue;
         const QString plot = names.plotOf(file.fileName());
         if (plot.isEmpty()) {
             ++unknown;
-            m_warnings << u"%1: no plot with this name"_s.arg(QDir(folder).relativeFilePath(file.filePath()));
+            m_warnings << u"%1: no plot with this name"_s.arg(file.fileName());
             rows << QVariantList{0, file.fileName(), u"(no plot found)"_s, QVariant()};
             continue;
         }
@@ -504,7 +490,7 @@ PictureImportDialog::PictureImportDialog(Database &db, const QString &folder, QW
     });
     QStringList text;
     if (rows.isEmpty()) {
-        text << u"There are no pictures in this folder."_s;
+        text << u"There are no pictures here."_s;
     } else {
         text << u"%1 for %2 plot%3 in %4 trial%5 will be added."_s.arg(amount(m_new.size())).arg(plots.size())
                     .arg(plots.size() == 1 ? QString() : u"s"_s).arg(trials.size()).arg(trials.size() == 1 ? QString() : u"s"_s);
@@ -545,15 +531,18 @@ void PictureImportDialog::accept()
     QDialog::accept();
 }
 
-bool importPlotPictures(Database &db, QWidget *parent)
+bool importPlotPictures(Database &db, QStringList paths, QWidget *parent)
 {
-    const QString folder = QFileDialog::getExistingDirectory(parent, u"Folder with Pictures of Plots"_s, appSettings().value(folderKey).toString());
-    if (folder.isEmpty())
-        return false;
-    appSettings().setValue(folderKey, folder);
+    if (paths.isEmpty()) {
+        const QString folder = QFileDialog::getExistingDirectory(parent, u"Folder with Pictures of Plots"_s, appSettings().value(folderKey).toString());
+        if (folder.isEmpty())
+            return false;
+        appSettings().setValue(folderKey, folder);
+        paths << folder;
+    }
     bool added = false;
     attempt(parent, u"Import Error"_s, [&] {
-        PictureImportDialog dialog(db, folder, parent);
+        PictureImportDialog dialog(db, paths, parent);
         if (dialog.exec() != QDialog::Accepted)
             return;
         added = true;

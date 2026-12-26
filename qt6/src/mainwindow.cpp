@@ -72,6 +72,10 @@ MainWindow::MainWindow(Database &db, QWidget *parent) : QMainWindow(parent), m_d
     createMenus();
     databaseButton->setMenu(menuBar()->actions().constFirst()->menu());
     buildPages();
+    acceptFiles(this, u"Drop a WheatDB database here to open it"_s, {{u"sqlite"_s, u"db"_s}}, [this](const QStringList &files) {
+        if (QFileInfo(files.constFirst()) != QFileInfo(m_db.path()))
+            switchDatabase([&] { m_db.openExisting(files.constFirst()); });
+    });
 }
 
 void MainWindow::createMenus()

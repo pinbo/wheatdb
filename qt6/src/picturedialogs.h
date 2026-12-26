@@ -22,10 +22,6 @@ public:
     bool changed() const { return m_changed; }
     void add(const QStringList &files);
 
-protected:
-    void dragEnterEvent(QDragEnterEvent *event) override;
-    void dropEvent(QDropEvent *event) override;
-
 private:
     void load();
     void showMore();
@@ -79,11 +75,11 @@ private:
     QPushButton *m_other;
 };
 
-// Pictures of plots in a folder, matched by file name.
+// Pictures of plots, matched by file name.
 class PictureImportDialog : public QDialog {
     Q_OBJECT
 public:
-    PictureImportDialog(Database &db, const QString &folder, QWidget *parent);
+    PictureImportDialog(Database &db, const QStringList &paths, QWidget *parent); // files, or folders with all in them
     void accept() override;
     QString summary() const { return m_summary; }
     QStringList warnings() const { return m_warnings; }
@@ -95,8 +91,8 @@ private:
     QStringList m_warnings;
 };
 
-// Asks for the folder first. Returns whether pictures were added.
-bool importPlotPictures(Database &db, QWidget *parent);
+// Asks for a folder if there are no paths. Returns whether pictures were added.
+bool importPlotPictures(Database &db, QStringList paths, QWidget *parent);
 
 // Shows the pictures. Returns whether something was changed.
 bool showPictures(Database &db, PictureOf kind, qint64 id, const QString &name, QWidget *parent);

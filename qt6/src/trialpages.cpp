@@ -8,10 +8,13 @@
 #include "labeldialog.h"
 #include "lineprofile.h"
 #include "picturedialogs.h"
+#include "pictures.h"
 #include "settings.h"
 #include "trialchooser.h"
 #include "widgets.h"
 
+#include <QCursor>
+#include <QFileInfo>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -314,7 +317,7 @@ TrialsPage::TrialsPage(Database &db) : Page(db)
             showPlotPictures(m_table->rowId(row));
     });
     pictureMenu->addSeparator();
-    pictureMenu->addAction(u"Import Folder of Plot Pictures..."_s, this, &TrialsPage::importPictures);
+    pictureMenu->addAction(u"Import Folder of Plot Pictures..."_s, this, [this] { importPictures(); });
     pictures->setMenu(pictureMenu);
     top->addWidget(pictures);
     addButton(top, u"Edit Trial..."_s, [this] { editTrial(); });
@@ -379,7 +382,7 @@ TrialsPage::TrialsPage(Database &db) : Page(db)
     app->setToolTip(u"Score traits on an Android phone or tablet, with the app Field Book of PhenoApps"_s);
     auto *appMenu = new QMenu(app);
     appMenu->addAction(u"Export This Trial..."_s, this, &TrialsPage::exportFieldBookApp);
-    appMenu->addAction(u"Import Results..."_s, this, &TrialsPage::importFieldBookApp);
+    appMenu->addAction(u"Import Results..."_s, this, [this] { importFieldBookApp(); });
     app->setMenu(appMenu);
     actions->addWidget(app);
     addButton(actions, u"Import Data into This Trial..."_s, [this] { importTrial(true); })
@@ -390,6 +393,10 @@ TrialsPage::TrialsPage(Database &db) : Page(db)
     layout->addLayout(second);
     layout->addWidget(m_views);
     layout->addLayout(actions);
+    acceptFiles(this, u"Drop a file here to import a trial or phenotypes"_s, oneSpreadsheet(),
+                [this](const QStringList &files) { chooseImport(files.constFirst()); });
+    acceptFiles(this, u"Drop pictures of plots here, or a folder with them.\nThe file names must start with the plot barcodes."_s,
+                {pictureSuffixes(), true, true}, [this](const QStringList &paths) { importPictures(paths); });
 }
 
 qint64 TrialsPage::trialId() const
@@ -638,9 +645,32 @@ void TrialsPage::showPlotPictures(qint64 plotId)
     }
 }
 
-void TrialsPage::importPictures()
+void TrialsPage::chooseImport(const QString &file)
 {
-    if (!importPlotPictures(m_db, this))
+    QMenu menu;
+    menu.addSection(QFileInfo(file).fileName());
+    const QAction *trial = menu.addAction(u"Import as New Trials..."_s);
+    const QAction *data = trialId() ? menu.addAction(u"Import Data into %1..."_s.arg(trialCode())) : nullptr;
+    const QAction *phenotypes = menu.addAction(u"Import Phenotypes..."_s);
+    const QAction *app = menu.addAction(u"Import Results of the Field Book App..."_s);
+    menu.addSeparator();
+    menu.addAction(u"Cancel"_s);
+    const QAction *chosen = menu.exec(QCursor::pos());
+    if (!chosen)
+        return;
+    if (chosen == trial)
+        importTrial(false, file);
+    else if (chosen == data)
+        importTrial(true, file);
+    else if (chosen == phenotypes)
+        importPhenotypes(file);
+    else if (chosen == app)
+        importFieldBookApp(file);
+}
+
+void TrialsPage::importPictures(const QStringList &paths)
+{
+    if (!importPlotPictures(m_db, paths, this))
         return;
     loadGrid();
     emit changed();
@@ -689,13 +719,15 @@ void TrialsPage::newTrial(const QList<qint64> &germplasmIds)
     }
 }
 
-void TrialsPage::importTrial(bool intoSelected)
+void TrialsPage::importTrial(bool intoSelected, const QString &file)
 {
     TrialInfo selected;
     if (intoSelected
         && (!trialId() || !attempt(this, u"Database Error"_s, [&] { selected = m_db.trialInfo(trialId()); })))
         return;
     ImportTrialDialog dialog(m_db, intoSelected ? &selected : nullptr, this);
+    if (!file.isEmpty() && !dialog.openFile(file))
+        return;
     while (dialog.exec() == QDialog::Accepted) {
         Database::ImportResult result;
         QStringList warnings;
@@ -717,17 +749,21 @@ void TrialsPage::importTrial(bool intoSelected)
     }
 }
 
-void TrialsPage::importPhenotypes()
+void TrialsPage::importPhenotypes(const QString &file)
 {
-    if (ColumnImportDialog(m_db, ColumnImportDialog::Phenotypes, this).exec() != QDialog::Accepted)
+    ColumnImportDialog dialog(m_db, ColumnImportDialog::Phenotypes, this);
+    if (!file.isEmpty() && !dialog.openFile(file))
+        return;
+    if (dialog.exec() != QDialog::Accepted)
         return;
     refresh();
     emit changed();
 }
 
-void TrialsPage::importFieldBookApp()
+void TrialsPage::importFieldBookApp(QString path)
 {
-    const QString path = QFileDialog::getOpenFileName(this, u"Import from the Field Book App"_s, {}, spreadsheetFilter());
+    if (path.isEmpty())
+        path = QFileDialog::getOpenFileName(this, u"Import from the Field Book App"_s, {}, spreadsheetFilter());
     if (path.isEmpty())
         return;
     attempt(this, u"Import Error"_s, [&] {

@@ -26,6 +26,24 @@ with *Save As* rather than in Finder while the app is open.
   outliers and values outside the valid range. Choices are remembered.
 - **Sort**: click a column header.
 
+## Dragging files into the app
+
+Files can be dragged from Finder or File Explorer instead of choosing them in a window. The app turns blue and says what
+it will do with the file:
+
+| Drop on | Files | What happens |
+|---|---|---|
+| any tab | a database (`.sqlite`, `.db`) | opens it |
+| Trials & Plots | a spreadsheet | asks if it is a new trial, data for this trial, phenotypes or Field Book results |
+| Trials & Plots | pictures of plots, or a folder with them | matches them to plots by file name |
+| Germplasm | a spreadsheet | imports accession information |
+| Locations | a spreadsheet | imports locations, after a question |
+| Marker Data | a spreadsheet | imports a KASP plate, after a question |
+| an import window or the Pictures window | the file or pictures it asks for | the same as *Browse* or *Add* |
+
+Spreadsheets are `.xlsx`, `.xls` or `.csv` files, one at a time. The computer's own window for choosing a file is not part
+of the app, so drop files on the tab instead.
+
 ## Tabs
 
 Drag a tab to move it, or use *View > Arrange Tabs* (also by right-clicking a tab), which can restore the standard order.
@@ -376,7 +394,7 @@ cmake --install build --prefix dist
 ```
 
 GitHub builds and tests the app for Macs with Intel and Apple silicon and for Windows after each change
-(`.github/workflows/build.yml`, results in the *Actions* tab of the repository). A tag such as `v0.2.0` also makes a draft of
+(`.github/workflows/build.yml`, results in the *Actions* tab of the repository). A tag such as `v0.2.1` also makes a draft of
 a release with the files. These builds use the Qt of qt.io, which has its own SQLite: there, *Stop* only ends an SQL command
 once it gives rows.
 

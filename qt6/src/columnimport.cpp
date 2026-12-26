@@ -75,7 +75,7 @@ ColumnImportDialog::ColumnImportDialog(Database &db, Kind kind, QWidget *parent)
 
     m_file = new QLineEdit;
     m_file->setReadOnly(true);
-    m_file->setPlaceholderText(u"Choose an .xlsx, .xls or .csv file"_s);
+    m_file->setPlaceholderText(u"Choose an .xlsx, .xls or .csv file, or drag it here"_s);
     auto *browse = new QPushButton(u"Browse..."_s);
     browse->setAutoDefault(false);
     connect(browse, &QPushButton::clicked, this, &ColumnImportDialog::pickFile);
@@ -119,6 +119,8 @@ ColumnImportDialog::ColumnImportDialog(Database &db, Kind kind, QWidget *parent)
     layout->addWidget(m_status);
     layout->addWidget(m_buttons);
     updateStatus();
+    acceptFiles(this, kind == Accessions ? u"Drop the accession file here"_s : u"Drop the phenotype file here"_s, oneSpreadsheet(),
+                [this](const QStringList &files) { openFile(files.constFirst()); });
 }
 
 void ColumnImportDialog::pickFile()

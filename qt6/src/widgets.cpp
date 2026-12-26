@@ -3,6 +3,8 @@
 #include "filter.h"
 #include "settings.h"
 
+#include <QMimeData>
+#include <QDropEvent>
 #include <QFileInfo>
 #include <QPdfWriter>
 #include <QTextDocument>
@@ -133,6 +135,94 @@ void styleTables(QTextDocument *document)
 QString spreadsheetFilter()
 {
     return u"Excel and CSV Files (*.xlsx *.xlsm *.xls *.csv)"_s;
+}
+
+DroppedKinds oneSpreadsheet()
+{
+    return {{u"xlsx"_s, u"xlsm"_s, u"xls"_s, u"csv"_s}};
+}
+
+namespace {
+
+// Filters the events of the application, because text boxes would take a file as text before their window sees it.
+class FileDrop : public QObject {
+public:
+    FileDrop(QWidget *target, const QString &hint, const DroppedKinds &kinds, const std::function<void(const QStringList &)> &action)
+        : QObject(target), m_target(target), m_kinds(kinds), m_action(action), m_hint(new QLabel(hint, target))
+    {
+        target->setAcceptDrops(true);
+        m_hint->hide();
+        m_hint->setAlignment(Qt::AlignCenter);
+        m_hint->setWordWrap(true);
+        m_hint->setAttribute(Qt::WA_TransparentForMouseEvents);
+        m_hint->setStyleSheet(u"background: rgba(31, 95, 168, 215); color: white; font-size: 20px; border: 3px dashed white; padding: 20px"_s);
+        qApp->installEventFilter(this);
+    }
+
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        switch (event->type()) {
+        case QEvent::DragEnter:
+        case QEvent::DragMove:
+        case QEvent::Drop: {
+            auto *widget = qobject_cast<QWidget *>(object);
+            if (!widget || (widget != m_target && !m_target->isAncestorOf(widget)))
+                return false;
+            const QWidget *modal = QApplication::activeModalWidget();
+            if (modal && modal != m_target->window())
+                return false;
+            auto *drop = static_cast<QDropEvent *>(event);
+            const QStringList files = usable(drop->mimeData());
+            if (files.isEmpty())
+                return false;
+            drop->setDropAction(Qt::CopyAction); // the program they come from must not remove them
+            drop->accept();
+            m_hint->setVisible(event->type() != QEvent::Drop);
+            m_hint->setGeometry(m_target->rect());
+            m_hint->raise();
+            if (event->type() == QEvent::Drop) {
+                QMetaObject::invokeMethod(this, [this, files] {
+                    m_target->window()->activateWindow();
+                    m_action(files);
+                }, Qt::QueuedConnection);
+            }
+            return true;
+        }
+        case QEvent::DragLeave:
+            m_hint->hide();
+            return false;
+        default:
+            return false;
+        }
+    }
+
+private:
+    QStringList usable(const QMimeData *data) const // empty unless all can be used
+    {
+        QStringList files;
+        for (const QUrl &url : data->urls()) {
+            const QFileInfo file(url.toLocalFile());
+            const bool fits = url.isLocalFile()
+                && (file.isDir() ? m_kinds.folders
+                                 : m_kinds.suffixes.isEmpty() || m_kinds.suffixes.contains(file.suffix().toLower()));
+            if (!fits)
+                return {};
+            files << file.filePath();
+        }
+        return files.size() > 1 && !m_kinds.several ? QStringList() : files;
+    }
+
+    QWidget *m_target;
+    DroppedKinds m_kinds;
+    std::function<void(const QStringList &)> m_action;
+    QLabel *m_hint;
+};
+
+} // namespace
+
+void acceptFiles(QWidget *target, const QString &hint, const DroppedKinds &kinds, const std::function<void(const QStringList &)> &action)
+{
+    new FileDrop(target, hint, kinds, action);
 }
 
 QLineEdit *searchBox(const QString &placeholder)
