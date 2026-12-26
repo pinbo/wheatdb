@@ -225,7 +225,7 @@ private slots:
             QVERIFY(other.open());
             QSqlQuery query(other);
             QVERIFY(query.exec(u"INSERT INTO observations (plot_id, trait_id, value_numeric, observer) "
-                                "SELECT 1, trait_id, 50, 'JZ' FROM traits WHERE trait_code = 'GY_BUAC'"_s));
+                               u"SELECT 1, trait_id, 50, 'JZ' FROM traits WHERE trait_code = 'GY_BUAC'"_s));
         }
         QSqlDatabase::removeDatabase(u"other"_s);
 
@@ -591,7 +591,7 @@ private slots:
             return std::tuple(good, text, r.plots().size(), r.resultFile().isEmpty() ? Table() : readTable(r.resultFile()));
         };
         const auto [good, text, plots, table] = run(u"cat(trait, sum(plots$GY_BUAC, na.rm = TRUE), nrow(with_trait()))\nplot(1)\nplot(2)\n"
-                                                      "result <- plots[c('line', 'rep')]"_s);
+                                                     u"result <- plots[c('line', 'rep')]"_s);
         QVERIFY2(good, qPrintable(text));
         QVERIFY(text.contains(u"GY_BUAC 110.25 2"_s));
         QCOMPARE(plots, 2);
@@ -916,7 +916,7 @@ private slots:
         QVERIFY(error(u"extract_data"_s, json("{'rows':'plots','conditions':[{'field':'trial.year','test':'like','value':'x'}]}")).contains(u"no test"_s));
         QVERIFY(r.hasSearch && !r.search.lines && r.search.conditions.size() == 2);
         QCOMPARE(r.tables[0].total, value(db.path(), u"SELECT COUNT(*) FROM observations o JOIN plots p USING (plot_id) JOIN trials t USING (trial_id) "
-                                                      "JOIN traits r USING (trait_id) WHERE harvest_year = 2022 AND trait_code = 'GY_BUAC' AND value_numeric >= 90"_s).toLongLong());
+                                                     u"JOIN traits r USING (trait_id) WHERE harvest_year = 2022 AND trait_code = 'GY_BUAC' AND value_numeric >= 90"_s).toLongLong());
         QCOMPARE(r.tables[0].columns.last(), u"GY_BUAC (bu/ac)"_s);
         r = run(u"extract_data"_s, json("{'rows':'lines','conditions':[{'field':'line.designation','test':'is','value':['A-1','A-2','B-9']}]}"));
         QCOMPARE(r.tables[0].total, 2);
@@ -1545,7 +1545,7 @@ private slots:
         QCOMPARE(warnings.size(), 2); // unknown plot, height of 400 cm
         QCOMPARE(observed(db, u"p1"_s, u"GRAIN_YIELD_KGHA"_s), 6920.5);
         QCOMPARE(value(path, u"SELECT COUNT(*) FROM observations o JOIN plots p USING (plot_id) "
-                              "WHERE p.plot_barcode = 'p2'"_s).toInt(), 1); // "." is no value
+                             u"WHERE p.plot_barcode = 'p2'"_s).toInt(), 1); // "." is no value
         QCOMPARE(matchingTrait(yield, db.traits()), u"GRAIN_YIELD_KGHA"_s); // found by itself from now on
         QCOMPARE(value(path, u"SELECT range_row FROM plots WHERE plot_barcode = 'p1'"_s).toInt(), 1);
 

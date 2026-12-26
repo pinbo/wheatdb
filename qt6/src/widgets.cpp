@@ -202,7 +202,7 @@ void FilterHeader::setColumns(const QStringList &names)
         edit->setPlaceholderText(u"Filter"_s);
         edit->setClearButtonEnabled(true);
         edit->setToolTip(u"Text: contains (tam | jagger for either)\n=text exact, !=text does not contain\n"
-                          "Numbers: >80  <=95  80..95\n= blank cells, != filled cells"_s);
+                         u"Numbers: >80  <=95  80..95\n= blank cells, != filled cells"_s);
         connect(edit, &QLineEdit::textChanged, this, &FilterHeader::filtersChanged);
         m_editors << edit;
         edit->show();

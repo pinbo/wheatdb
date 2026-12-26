@@ -144,7 +144,7 @@ QList<DataIssue> Database::dataIssues(const QList<qint64> &trialIds, bool names)
         // Values recorded in most plots, but not in all. Outliers are not missing.
         QHash<qint64, QSet<qint64>> measured;
         each(u"SELECT DISTINCT o.trait_id, o.plot_id FROM plots p CROSS JOIN observations o ON o.plot_id = p.plot_id "
-              "WHERE p.trial_id = ?"_s, {trialIds[t]}, [&](const QVariantList &r) { measured[r[0].toLongLong()] << r[1].toLongLong(); });
+             u"WHERE p.trial_id = ?"_s, {trialIds[t]}, [&](const QVariantList &r) { measured[r[0].toLongLong()] << r[1].toLongLong(); });
         for (const Trait &trait : allTraits) {
             const QSet<qint64> have = measured.value(trait.id);
             if (have.size() * 2 < trial.plots.size() || have.size() >= trial.plots.size() || have.isEmpty())
@@ -310,14 +310,14 @@ QString Database::mergeLines(qint64 keepId, qint64 removeId)
         const QStringList conflicts = [&] {
             QStringList list;
             for (const QVariantList &r : select(u"SELECT m.marker_name, a.allele_call, b.allele_call FROM genotype_calls a "
-                                                 "JOIN genotype_calls b ON b.marker_id = a.marker_id AND b.germplasm_id = ? "
-                                                 "JOIN markers m ON m.marker_id = a.marker_id "
-                                                 "WHERE a.germplasm_id = ? AND a.allele_call <> b.allele_call"_s, {removeId, keepId}))
+                                                u"JOIN genotype_calls b ON b.marker_id = a.marker_id AND b.germplasm_id = ? "
+                                                u"JOIN markers m ON m.marker_id = a.marker_id "
+                                                u"WHERE a.germplasm_id = ? AND a.allele_call <> b.allele_call"_s, {removeId, keepId}))
                 list << u"%1 (%2 kept, %3 lost)"_s.arg(r[0].toString(), r[1].toString(), r[2].toString());
             return list;
         }();
         run(u"DELETE FROM genotype_calls WHERE germplasm_id = ? AND marker_id IN "
-             "(SELECT marker_id FROM genotype_calls WHERE germplasm_id = ?)"_s, {removeId, keepId});
+            u"(SELECT marker_id FROM genotype_calls WHERE germplasm_id = ?)"_s, {removeId, keepId});
         const qint64 calls = move(u"genotype_calls"_s, u"germplasm_id"_s);
 
         QVariantMap values;

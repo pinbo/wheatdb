@@ -701,9 +701,9 @@ void TrialsPage::exportFieldBookApp()
         const FieldBookFiles files = writeFieldBookFiles(m_grid, trialCode(), dialog.traits(), folder);
         showResult(this, u"Files Saved"_s,
                    u"%1\n%2\n\n1. Copy the first file to the folder field_import, and the second one to the folder trait, on the phone or "
-                    "tablet.\n2. In Field Book, import the field with plot_barcode as the unique identifier, and then the traits.\n"
-                    "3. Scan plot labels or go from plot to plot, and score.\n4. Export in the app, copy the file back, and use Field Book App > "
-                    "Import Results here."_s.arg(files.field, files.traits));
+                   u"tablet.\n2. In Field Book, import the field with plot_barcode as the unique identifier, and then the traits.\n"
+                   u"3. Scan plot labels or go from plot to plot, and score.\n4. Export in the app, copy the file back, and use Field Book App > "
+                   u"Import Results here."_s.arg(files.field, files.traits));
     });
 }
 
@@ -817,7 +817,7 @@ AnalysisPage::AnalysisPage(Database &db) : Page(db)
     m_correction->addItem(u"Ranges and passes"_s, int(FieldCorrection::RangePass));
     m_correction->addItem(u"Ranges, passes and trend"_s, int(FieldCorrection::Trend));
     m_correction->setToolTip(u"Corrects each plot for its place in the field, on top of reps and blocks.\n"
-                              "The trend is a smooth surface, for example for soil or water."_s);
+                             u"The trend is a smooth surface, for example for soil or water."_s);
     for (const auto &[box, key] : {std::pair(m_terms, u"analysis/model"_s), std::pair(m_correction, u"analysis/correction"_s)}) {
         box->setCurrentIndex(std::max(0, box->findData(appSettings().value(key, 0).toInt())));
         connect(box, &QComboBox::currentIndexChanged, this, [this, box, key] {
@@ -867,7 +867,7 @@ AnalysisPage::AnalysisPage(Database &db) : Page(db)
     auto *lower = new QWidget;
     auto *lowerLayout = new QVBoxLayout(lower);
     lowerLayout->addWidget(new QLabel(u"Double-click an index weight to change it; use a "
-                                       "negative weight where low is good (disease, height)."_s));
+                                      u"negative weight where low is good (disease, height)."_s));
     lowerLayout->addWidget(m_traits);
 
     // One trait: analysis of variance, and the field
@@ -1101,7 +1101,7 @@ void AnalysisPage::drawField()
     m_mapScale->setVisible(high > low && !plots.isEmpty());
     m_mapScale->setText(u" %1 to %2 "_s.arg(text(low), text(high)));
     m_mapScale->setStyleSheet(u"color: black; padding: 2px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 %1, "
-                               "stop:0.5 %2, stop:1 %3)"_s.arg(color(0).name(), color(0.5).name(), color(1).name()));
+                              u"stop:0.5 %2, stop:1 %3)"_s.arg(color(0).name(), color(0.5).name(), color(1).name()));
 }
 
 void AnalysisPage::analyse()

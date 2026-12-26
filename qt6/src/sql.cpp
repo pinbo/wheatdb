@@ -134,7 +134,7 @@ QString refusedSql(const QString &sql)
     const QString word = firstWord(sql);
     if (control.contains(word)) {
         return u"%1 is not needed here. All commands of a run belong together: afterwards you can keep or undo "
-                "their changes."_s.arg(word);
+               u"their changes."_s.arg(word);
     }
     if (word == "PRAGMA"_L1) {
         // With a value in brackets, these only read.

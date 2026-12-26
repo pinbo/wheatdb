@@ -69,7 +69,7 @@ SqlPage::SqlPage(Database &db) : Page(db)
     m_editor = new QPlainTextEdit;
     m_editor->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_editor->setPlaceholderText(u"Type SQL here, for example:\n\nSELECT designation, stage FROM germplasm WHERE stage = 'Variety';\n\n"
-                                  "Separate several commands with semicolons. Select a part to run only that."_s);
+                                 u"Separate several commands with semicolons. Select a part to run only that."_s);
     m_editor->setPlainText(appSettings().value(u"sql/editor"_s).toString());
     m_tables = new QTreeWidget;
     m_tables->setHeaderHidden(true);
@@ -222,7 +222,7 @@ bool SqlPage::keepChanges(const Database::ManualRun &run)
                    .arg(run.structure.join(u'\n'));
     }
     info += u"The number includes rows changed through links between tables. Values are not checked as they are in the "
-             "other tabs."_s;
+            u"other tabs."_s;
     if (!run.backup.isEmpty())
         info += u"\n\nA backup from before was saved to:\n"_s + run.backup;
     box.setInformativeText(info);

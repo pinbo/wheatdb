@@ -140,7 +140,7 @@ void DataCheckPage::merge()
     QMessageBox box(QMessageBox::Question, u"Merge Lines"_s, u"Which name is right for \"%1\" and \"%2\"?"_s.arg(issue.line, other),
                     QMessageBox::Cancel, this);
     box.setInformativeText(u"Plots, seed, crosses, progeny and marker calls of the other name move to this line, and the other name "
-                            "becomes a synonym. A backup is saved first. Only do this if both are the same line."_s);
+                           u"becomes a synonym. A backup is saved first. Only do this if both are the same line."_s);
     QPushButton *first = box.addButton(issue.line, QMessageBox::AcceptRole);
     QPushButton *second = box.addButton(other, QMessageBox::AcceptRole);
     box.setDefaultButton(QMessageBox::Cancel);

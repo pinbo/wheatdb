@@ -42,7 +42,7 @@ SearchPage::SearchPage(Database &db) : Page(db)
     m_kind->addItem(u"Plots"_s, false);
     m_kind->addItem(u"Lines"_s, true);
     m_kind->setToolTip(u"Plots: each plot must meet the conditions.\n"
-                        "Lines: a condition on a trait is about the mean of the plots of the line."_s);
+                       u"Lines: a condition on a trait is about the mean of the plots of the line."_s);
     m_saved = new QComboBox;
     m_saved->setMinimumContentsLength(18);
     m_deleteSaved = new QPushButton(u"Delete"_s);

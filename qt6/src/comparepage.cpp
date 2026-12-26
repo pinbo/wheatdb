@@ -231,10 +231,10 @@ void ComparePage::compare()
         notes = QStringList{hint};
     else
         notes << u"Each line is compared with the checks in the trials they shared. P needs 3 trials or more, and tests whether the "
-                  "difference is the same way in all of them. A check is compared with the other checks."_s;
+                 u"difference is the same way in all of them. A check is compared with the other checks."_s;
     if (!same)
         notes.prepend(u"Not all trials have the same checks, so lines from different trials are not compared with the same lines. "
-                       "Choose checks that are in all of these trials to avoid this."_s);
+                      u"Choose checks that are in all of these trials to avoid this."_s);
     m_notes->setText((m_trials->subsetNotes() + notes).join(u'\n'));
     showTrials();
 }
@@ -269,7 +269,7 @@ void ComparePage::chooseChecks()
     dialog.resize(420, 520);
     auto *layout = new QVBoxLayout(&dialog);
     auto *hint = new QLabel(u"Tick the lines to compare with. They are listed by the number of selected trials they are in. "
-                             "Without a tick, the lines marked as checks in each trial are used."_s);
+                            u"Without a tick, the lines marked as checks in each trial are used."_s);
     hint->setWordWrap(true);
     layout->addWidget(hint);
     auto *search = searchBox(u"Find a line..."_s);

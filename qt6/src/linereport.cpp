@@ -45,7 +45,7 @@ QString row(const QStringList &cells, const QString &tag = u"td"_s)
 QString table(const QStringList &headers, const QStringList &rows)
 {
     return u"<table border=\"1\" cellspacing=\"0\" cellpadding=\"4\" style=\"border-collapse:collapse; border-style:solid; border-color:#b5b5b5; margin-bottom:14px\">"
-            "<thead>"_s + row(headers, u"th"_s) + u"</thead>"_s + rows.join(QString()) + u"</table>"_s;
+           u"<thead>"_s + row(headers, u"th"_s) + u"</thead>"_s + rows.join(QString()) + u"</table>"_s;
 }
 
 QString title(const QString &text)

@@ -68,9 +68,9 @@ ColumnImportDialog::ColumnImportDialog(Database &db, Kind kind, QWidget *parent)
 
     auto *intro = new QLabel(kind == Accessions
         ? u"Reads details of lines, such as a T3 accession file. If lines are already in the database, "
-           "you are asked whether to merge or overwrite."_s
+          u"you are asked whether to merge or overwrite."_s
         : u"Reads trait values, such as a T3 phenotype file, and adds them to the plots with the same names. "
-           "One file can hold plots of several trials."_s);
+          u"One file can hold plots of several trials."_s);
     intro->setWordWrap(true);
 
     m_file = new QLineEdit;
@@ -430,8 +430,8 @@ bool ColumnImportDialog::importAccessions()
         const qsizetype count = before.differences.size();
         box.setInformativeText(
             u"Merge: fill in blank fields and add new synonyms. Values already in the database stay.\n\n"
-             "Overwrite: values in the file also replace different values in the database. "
-             "Blank cells in the file change nothing.\n\n"_s
+            u"Overwrite: values in the file also replace different values in the database. "
+            u"Blank cells in the file change nothing.\n\n"_s
             + (count == 0 ? u"No values differ now, so both give the same result."_s
                           : u"Values that differ: %1 (see Show Details)."_s.arg(count)));
         if (count > 0) {

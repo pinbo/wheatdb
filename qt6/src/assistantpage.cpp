@@ -250,7 +250,7 @@ void AssistantPage::finished(const QString &error)
     // Some local programs drop the start of a long request without telling.
     if (m_client->tokensRead() > 0 && m_client->tokensRead() < m_size / 7)
         warnings << u"The model seems to have read only a part of the results (%1 tokens). Set a larger context length in the AI program, or "
-                     "send fewer lines."_s.arg(m_client->tokensRead());
+                    u"send fewer lines."_s.arg(m_client->tokensRead());
     const QStringList unknown = unknownNumbers(text, m_results, m_asked);
     if (!unknown.isEmpty())
         warnings << u"Check these numbers, which are not in the results: %1."_s

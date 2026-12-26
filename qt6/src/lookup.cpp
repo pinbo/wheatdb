@@ -514,7 +514,7 @@ LookupResult linePerformance(Database &db, const QJsonObject &a)
         places << t.location;
     }
     r.text = u"### %1\n\nTrials: %2, years: %3, locations: %4. Every trial counts the same. Trial mean is the mean of all lines in the same trials, so "
-              "Difference is fair across good and bad years, while Line mean is not. "_s.arg(summary.title).arg(trials.size()).arg(years.size()).arg(places.size());
+             u"Difference is fair across good and bad years, while Line mean is not. "_s.arg(summary.title).arg(trials.size()).arg(years.size()).arg(places.size());
     r.text += anyChecks ? u"Checks are the lines marked as checks in the same trials.\n\n"_s : u"No line is marked as a check in these trials.\n\n"_s;
     r.text += markdown(summary, 80);
     r.text += u"### %1\n\nRank 1 is the highest value%2.\n\n"_s
@@ -737,8 +737,8 @@ QJsonArray lookupTools()
             {u"type"_s, u"object"_s},
             {u"properties"_s, QJsonObject{
                 {u"field"_s, parameter(u"string"_s, u"line.designation, line.pedigree, line.stage, line.status, line.generation, line.accession, line.market_class, "
-                    "line.population, line.country, trial.code, trial.year, trial.location, trial.type, plot.check (yes or no), plot.rep, plot.barcode, "
-                    "trait.CODE such as trait.GY_BUAC, or marker.NAME"_s)},
+                   u"line.population, line.country, trial.code, trial.year, trial.location, trial.type, plot.check (yes or no), plot.rep, plot.barcode, "
+                   u"trait.CODE such as trait.GY_BUAC, or marker.NAME"_s)},
                 {u"test"_s, QJsonObject{{u"type"_s, u"string"_s},
                     {u"enum"_s, QJsonArray{u"contains"_s, u"not_contains"_s, u"is"_s, u"is_not"_s, u"one_of"_s, u"none_of"_s, u"at_least"_s, u"at_most"_s,
                                            u"more_than"_s, u"less_than"_s, u"between"_s, u"blank"_s, u"not_blank"_s}}}},
@@ -748,35 +748,35 @@ QJsonArray lookupTools()
         tool(u"list_trials"_s, u"Trials with year, location, design and number of plots."_s,
              {{u"text"_s, parameter(u"string"_s, u"Part of the code, name or type"_s)}, {u"years"_s, years}, {u"locations"_s, locations}}),
         tool(u"find_lines"_s, u"Finds lines (accessions, varieties) by a part of the name, accession number, synonym or pedigree. Also finds similar names "
-                               "if the spelling is wrong."_s,
+                              u"if the spelling is wrong."_s,
              {{u"text"_s, parameter(u"string"_s, u"One name or a part of it"_s)}}, {u"text"_s}),
         tool(u"line_details"_s, u"Everything recorded about one line except trait values: pedigree, parents, stage, notes, trials, markers, seed, crosses, progeny."_s,
              {{u"line"_s, parameter(u"string"_s, u"Name of the line"_s)}}, {u"line"_s}),
         tool(u"line_performance"_s, u"How one or a few lines did over years and locations: means, difference from the trial mean and from the checks, "
-                                     "and rank in each trial. Use it to summarize or compare lines."_s,
+                                    u"and rank in each trial. Use it to summarize or compare lines."_s,
              {{u"lines"_s, parameter(u"list"_s, u"Names of 1 to 10 lines"_s)}, {u"traits"_s, traits}, {u"years"_s, years}, {u"locations"_s, locations}}, {u"lines"_s}),
         tool(u"trial_results"_s, u"Analysis of up to 40 trials together: the best lines with adjusted means of all traits, comparison with checks, LSD, heritability, "
-                                  "ANOVA and data problems. Use it to rank lines."_s,
+                                 u"ANOVA and data problems. Use it to rank lines."_s,
              {{u"trials"_s, trials}, {u"years"_s, years}, {u"locations"_s, locations},
               {u"order_by"_s, parameter(u"string"_s, u"Trait code that ranks the lines. Leave out for the selection index."_s)},
               {u"lines"_s, parameter(u"integer"_s, u"How many of the best lines, 15 if left out"_s)}}),
         tool(u"extract_data"_s, u"Finds plots, or lines with their means, that meet conditions, and gives the user a table with all of them to save. "
-                                 "Use it to extract data."_s,
+                                u"Use it to extract data."_s,
              {{u"rows"_s, QJsonObject{{u"type"_s, u"string"_s}, {u"enum"_s, QJsonArray{u"plots"_s, u"lines"_s}}, {u"description"_s, u"One row for each plot, or for each line"_s}}},
               {u"conditions"_s, conditions}, {u"traits"_s, traits}}, {u"rows"_s}),
         tool(u"query"_s, u"Runs one SQLite SELECT, for what the other tools cannot do, such as counts or other groups. Tables:\n"
-                          "germplasm(germplasm_id, designation, pedigree_string, filial_generation, stage, status, market_class, accession_number, synonyms, variety_name, "
-                          "female_parent_id, male_parent_id, population, organization, country_of_origin, notes)\n"
-                          "trials(trial_id, trial_code, trial_name, harvest_year, season, trial_type, location_id, experimental_design, planting_date, harvest_date)\n"
-                          "locations(location_id, location_code, location_name, latitude, longitude, altitude)\n"
-                          "plots(plot_id, plot_barcode, plot_number, trial_id, germplasm_id, entry_number, is_check, rep, block, range_row, pass_col)\n"
-                          "current_observations(plot_id, trait_id, value_numeric, value_text, is_outlier): one value for each plot and trait; use only is_outlier = 0\n"
-                          "traits(trait_id, trait_code, trait_name, unit, index_weight)\n"
-                          "markers(marker_id, marker_name, gene_or_qtl, chromosome, favorable_allele), genotype_calls(germplasm_id, marker_id, allele_call)\n"
-                          "seed_lots(seed_lot_id, lot_barcode, germplasm_id, harvest_year, storage_location, current_weight_g, germination_pct, is_depleted)\n"
-                          "crosses(cross_code, female_germplasm_id, male_germplasm_id, resulting_germplasm_id, cross_type, pollination_date, seeds_harvested)\n"
-                          "change_log(changed_at, action, item, details)\n"
-                          "Name the column with lines designation. Show names, not ids."_s,
+                         u"germplasm(germplasm_id, designation, pedigree_string, filial_generation, stage, status, market_class, accession_number, synonyms, variety_name, "
+                         u"female_parent_id, male_parent_id, population, organization, country_of_origin, notes)\n"
+                         u"trials(trial_id, trial_code, trial_name, harvest_year, season, trial_type, location_id, experimental_design, planting_date, harvest_date)\n"
+                         u"locations(location_id, location_code, location_name, latitude, longitude, altitude)\n"
+                         u"plots(plot_id, plot_barcode, plot_number, trial_id, germplasm_id, entry_number, is_check, rep, block, range_row, pass_col)\n"
+                         u"current_observations(plot_id, trait_id, value_numeric, value_text, is_outlier): one value for each plot and trait; use only is_outlier = 0\n"
+                         u"traits(trait_id, trait_code, trait_name, unit, index_weight)\n"
+                         u"markers(marker_id, marker_name, gene_or_qtl, chromosome, favorable_allele), genotype_calls(germplasm_id, marker_id, allele_call)\n"
+                         u"seed_lots(seed_lot_id, lot_barcode, germplasm_id, harvest_year, storage_location, current_weight_g, germination_pct, is_depleted)\n"
+                         u"crosses(cross_code, female_germplasm_id, male_germplasm_id, resulting_germplasm_id, cross_type, pollination_date, seeds_harvested)\n"
+                         u"change_log(changed_at, action, item, details)\n"
+                         u"Name the column with lines designation. Show names, not ids."_s,
              {{u"sql"_s, parameter(u"string"_s, u"One SELECT command"_s)}, {u"title"_s, parameter(u"string"_s, u"What the result shows, in a few words"_s)}}, {u"sql"_s})};
 }
 

@@ -20,7 +20,7 @@ FieldBookExportDialog::FieldBookExportDialog(const QList<Trait> &all, const QLis
     resize(440, 540);
     auto *layout = new QVBoxLayout(this);
     auto *hint = new QLabel(u"Tick the traits to score. Two files are saved: copy the _field.csv file to the folder field_import and the "
-                             "_traits.trt file to the folder trait on the phone or tablet, and choose plot_barcode as the unique identifier."_s);
+                            u"_traits.trt file to the folder trait on the phone or tablet, and choose plot_barcode as the unique identifier."_s);
     hint->setWordWrap(true);
     layout->addWidget(hint);
     auto *search = searchBox(u"Find a trait..."_s);
@@ -82,7 +82,7 @@ FieldBookImportDialog::FieldBookImportDialog(Database &db, const QString &path, 
     if (m_read.traits.isEmpty())
         throw Error(m_read.unknownTraits.isEmpty() ? u"This file has no trait values."_s
                         : u"None of the traits in this file is in the database: %1. Add them in the Traits tab with the same code, or use "
-                           "Import Phenotypes."_s.arg(m_read.unknownTraits.join(u", "_s)));
+                          u"Import Phenotypes."_s.arg(m_read.unknownTraits.join(u", "_s)));
     m_mean->setVisible(m_read.repeated > 0);
 }
 

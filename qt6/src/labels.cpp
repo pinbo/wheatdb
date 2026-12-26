@@ -571,7 +571,7 @@ QString findTypst()
     }
     if (exe.isEmpty())
         throw Error(u"The \"typst\" program was not found. Install it from https://typst.app "
-                    "(macOS: brew install typst) and try again."_s);
+                   u"(macOS: brew install typst) and try again."_s);
     return exe;
 }
 

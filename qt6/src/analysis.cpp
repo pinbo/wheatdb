@@ -423,7 +423,7 @@ void Database::plotTable(const QList<qint64> &trialIds, const RowSink &sink, boo
     QHash<qint64, qsizetype> column;
     for (const Trait &t : traits()) { // with text traits, unlike measuredTraits()
         if (scalar(u"SELECT EXISTS (SELECT 1 FROM plots p CROSS JOIN observations o ON o.plot_id = p.plot_id AND o.trait_id = %1 "
-                    "WHERE o.is_outlier = 0 AND p.trial_id IN (%2)%3)"_s.arg(t.id).arg(idList(trialIds), inSubset(subsetOnly))).toBool()) {
+                   u"WHERE o.is_outlier = 0 AND p.trial_id IN (%2)%3)"_s.arg(t.id).arg(idList(trialIds), inSubset(subsetOnly))).toBool()) {
             column.insert(t.id, names.size());
             names << t.code;
         }

@@ -121,7 +121,7 @@ QStringList TrialChooser::subsetNotes() const
                           : subset.description.size() > 200 ? subset.description.left(200) + u"…"_s : subset.description)};
     if (subset.byValue) {
         notes << u"These plots were chosen by their own trait values, so means are too high or too low, and LSD and P are not "
-                  "valid. To compare lines, search for lines instead of plots."_s;
+                 u"valid. To compare lines, search for lines instead of plots."_s;
     }
     return notes;
 }

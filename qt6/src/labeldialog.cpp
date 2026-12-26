@@ -462,7 +462,7 @@ void LabelDialog::addLine(const LabelLine &line)
     m_lines->insertRow(row);
     auto *text = new QTableWidgetItem(line.text);
     text->setToolTip(u"For example: Entry {entry_number} | Rep {rep}\n"
-                      "Parts separated by \" | \" are left out when their fields are blank."_s);
+                     u"Parts separated by \" | \" are left out when their fields are blank."_s);
     m_lines->setItem(row, 0, text);
     auto *size = new QDoubleSpinBox;
     size->setRange(3, 200);
@@ -567,7 +567,7 @@ void LabelDialog::changed()
         }
         if (thinnest < 0.19) // 7.5 mil, the usual limit of ordinary scanners
             status += u" <b>The thinnest Code 128 bars are about %1 mm; many scanners need 0.19 mm. "
-                       "A wider barcode or shorter text is safer.</b>"_s.arg(thinnest, 0, 'f', 2);
+                      u"A wider barcode or shorter text is safer.</b>"_s.arg(thinnest, 0, 'f', 2);
     }
     m_status->setText(status);
     m_delay->start();
@@ -688,7 +688,7 @@ void LabelDialog::createLabels()
     if (const QStringList old = files->changedFiles(); !old.isEmpty()
         && QMessageBox::warning(this, u"Create Labels"_s,
                                 u"These files are already there with other content, perhaps with changes you made:\n\n%1\n\n"
-                                 "Replace them?"_s.arg(old.join(u'\n')),
+                                u"Replace them?"_s.arg(old.join(u'\n')),
                                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
         return;
     if (!attempt(this, u"Label Error"_s, [&] { files->write(); }))
@@ -697,8 +697,8 @@ void LabelDialog::createLabels()
     saveChoices(lastGroup, {{u"name"_s, m_design->currentData().toString()}, {u"design"_s, d.toJson()}});
     QMessageBox box(QMessageBox::Information, u"Labels Created"_s,
                     u"Saved in %1:\n\n%2 (the labels)\n%3 (the Typst script)\n%4 (the data)\n\n"
-                     "To change something later, edit the script or the data, then run in that folder:\n"
-                     "typst compile \"%3\""_s
+                    u"To change something later, edit the script or the data, then run in that folder:\n"
+                    u"typst compile \"%3\""_s
                         .arg(QFileInfo(pdf).absolutePath(), QFileInfo(files->pdf).fileName(),
                              QFileInfo(files->script).fileName(), QFileInfo(files->data).fileName()),
                     QMessageBox::Ok, this);

@@ -237,7 +237,7 @@ void Database::open(const QString &path, Mode mode)
         bool isWheatDb = false;
         try {
             isWheatDb = scalar(u"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' "
-                                "AND name IN ('germplasm', 'plots', 'media_files')"_s).toInt() == 3;
+                               u"AND name IN ('germplasm', 'plots', 'media_files')"_s).toInt() == 3;
         } catch (const Error &) {
             throw Error(u"%1 is not a database."_s.arg(path));
         }
@@ -431,7 +431,7 @@ QString Database::recordCross(const CrossRecord &c)
     transaction([&] {
         const auto parentId = [&](const QString &designation) {
             run(u"INSERT INTO germplasm (designation, germplasm_type) VALUES (?, 'Breeding Line') "
-                "ON CONFLICT(designation) DO NOTHING"_s, {designation});
+               u"ON CONFLICT(designation) DO NOTHING"_s, {designation});
             return scalar(u"SELECT germplasm_id FROM germplasm WHERE designation = ?"_s, {designation});
         };
         const QVariant femaleId = parentId(c.female);
@@ -480,7 +480,7 @@ int Database::importFieldBook(const QString &file, const TrialInfo &trial, QStri
 QVariant Database::findOrAddLocation(const QString &name, QStringList *warnings)
 {
     const QVariant id = scalar(u"SELECT location_id FROM locations WHERE location_code = ? COLLATE NOCASE "
-                               "OR location_name = ? COLLATE NOCASE ORDER BY location_code = ? DESC LIMIT 1"_s,
+                              u"OR location_name = ? COLLATE NOCASE ORDER BY location_code = ? DESC LIMIT 1"_s,
                                {name, name, name});
     if (id.isValid())
         return id;
@@ -572,8 +572,8 @@ Database::ImportResult Database::importPlots(const Table &table, const QString &
                 }
             }
             for (const QVariantList &r : select(u"SELECT g.designation, p.entry_number FROM plots p "
-                                                "JOIN germplasm g ON p.germplasm_id = g.germplasm_id "
-                                                "WHERE p.trial_id = ? AND p.entry_number IS NOT NULL"_s, {t.id})) {
+                                               u"JOIN germplasm g ON p.germplasm_id = g.germplasm_id "
+                                               u"WHERE p.trial_id = ? AND p.entry_number IS NOT NULL"_s, {t.id})) {
                 t.entries.insert(r[0].toString(), r[1].toInt());
                 t.lastEntry = std::max(t.lastEntry, r[1].toInt());
             }
@@ -602,11 +602,11 @@ Database::ImportResult Database::importPlots(const Table &table, const QString &
                 ? row.requiredText(u"plot_barcode"_s)
                 : trial.code + u'-' + row.requiredText(u"plot_number"_s);
             const Rows old = select(u"SELECT p.plot_id, p.trial_id, t.trial_code, g.designation FROM plots p "
-                                    "JOIN trials t ON p.trial_id = t.trial_id "
-                                    "JOIN germplasm g ON p.germplasm_id = g.germplasm_id WHERE p.plot_barcode = ?"_s, {barcode});
+                                   u"JOIN trials t ON p.trial_id = t.trial_id "
+                                   u"JOIN germplasm g ON p.germplasm_id = g.germplasm_id WHERE p.plot_barcode = ?"_s, {barcode});
             if (!old.isEmpty() && old[0][1].toLongLong() != trial.id) {
                 throw Error(u"Row %1: plot %2 already belongs to trial %3. To add data to that trial, "
-                             "select it and use Import Data."_s.arg(fileRow).arg(barcode, old[0][2].toString()));
+                            u"select it and use Import Data."_s.arg(fileRow).arg(barcode, old[0][2].toString()));
             }
 
             const QString designation = old.isEmpty() ? row.requiredText(u"designation"_s)
@@ -705,11 +705,11 @@ int Database::storeValues(qint64 plotId, const Table &table, qsizetype index, co
         if (firstRow) {
             // An unchanged value keeps its outlier flag.
             outlier = scalar(u"SELECT 1 FROM observations WHERE plot_id = ? AND trait_id = ? "
-                             "AND observer = 'wheatdb_import' AND is_outlier = 1 "
-                             "AND (value_numeric = ? OR value_text = ?)"_s,
+                            u"AND observer = 'wheatdb_import' AND is_outlier = 1 "
+                            u"AND (value_numeric = ? OR value_text = ?)"_s,
                              {plotId, trait.id, number, textOrNull(newText)}).isValid();
             run(u"DELETE FROM observations WHERE plot_id = ? AND trait_id = ? "
-                "AND observer = 'wheatdb_import'"_s, {plotId, trait.id});
+               u"AND observer = 'wheatdb_import'"_s, {plotId, trait.id});
         }
         run(uR"(
             INSERT INTO observations (plot_id, trait_id, value_numeric, value_text, observer, is_outlier)
@@ -724,7 +724,7 @@ QHash<QString, Database::PlotPlace> Database::plotPlaces()
 {
     QHash<QString, PlotPlace> places;
     for (const QVariantList &r : select(u"SELECT p.plot_barcode, p.plot_id, t.trial_code FROM plots p "
-                                         "JOIN trials t ON p.trial_id = t.trial_id"_s))
+                                        u"JOIN trials t ON p.trial_id = t.trial_id"_s))
         places.insert(r[0].toString(), {r[1].toLongLong(), r[2].toString()});
     return places;
 }
@@ -902,7 +902,7 @@ Database::AccessionResult Database::readAccessions(const Table &table, bool over
                 if (other.isEmpty())
                     continue;
                 *warnings << u"Row %1: %2 was added as a new line, but may be the same as %3, which has the same name "
-                              "or synonym (%4)"_s.arg(table.fileRows[i]).arg(designation, other, name);
+                             u"or synonym (%4)"_s.arg(table.fileRows[i]).arg(designation, other, name);
                 break;
             }
         }
@@ -951,7 +951,7 @@ int Database::importKasp(const QString &file, QStringList *warnings)
 
             const QString marker = row.requiredText(u"marker_name"_s);
             run(u"INSERT INTO markers (marker_name, assay_type) VALUES (?, 'KASP') "
-                "ON CONFLICT(marker_name) DO NOTHING"_s, {marker});
+               u"ON CONFLICT(marker_name) DO NOTHING"_s, {marker});
             const QVariant markerId =
                 scalar(u"SELECT marker_id FROM markers WHERE marker_name = ?"_s, {marker});
             run(uR"(

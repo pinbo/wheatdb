@@ -200,10 +200,10 @@ PedigreePage::PedigreePage(Database &db) : Page(db)
     m_status = new QLabel;
     m_status->setWordWrap(true);
     auto *legend = new QLabel(u"<span style='color:#be3c6e'>━</span> female &nbsp; "
-                               "<span style='color:#2d69be'>━</span> male &nbsp; "
-                               "<span style='color:#787878'>━</span> selection &nbsp;|&nbsp; "
-                               "green: in the database, dashed: only named in a pedigree &nbsp;|&nbsp; "
-                               "double-click a box to focus on it, drag to move, pinch or Ctrl/Cmd-scroll to zoom"_s);
+                              u"<span style='color:#2d69be'>━</span> male &nbsp; "
+                              u"<span style='color:#787878'>━</span> selection &nbsp;|&nbsp; "
+                              u"green: in the database, dashed: only named in a pedigree &nbsp;|&nbsp; "
+                              u"double-click a box to focus on it, drag to move, pinch or Ctrl/Cmd-scroll to zoom"_s);
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(top);
     layout->addWidget(m_view, 1);
@@ -286,7 +286,7 @@ void PedigreePage::draw()
         if (shown.size() > largestDrawing) {
             m_view->draw(m_graph, {}, {});
             m_status->setText(u"%1 lines are too many to draw at once (limit %2). Choose one line or a trial, "
-                               "or select lines in Germplasm and click Pedigree Tree."_s
+                              u"or select lines in Germplasm and click Pedigree Tree."_s
                                   .arg(shown.size()).arg(largestDrawing));
             return;
         }

@@ -351,7 +351,7 @@ void GermplasmPage::derive()
         {u"generation"_s, u"Generation"_s},
         {u"stage"_s, u"Stage"_s, Field::Choice, u"Segregating"_s, QStringList{QString()} + stageNames()},
     }, this, u"Creates selections named PARENT-1, PARENT-2, ... from %1 selected line(s). "
-             "Leave Generation blank to move one generation on (F4 becomes F5)."_s.arg(ids.size()));
+            u"Leave Generation blank to move one generation on (F4 becomes F5)."_s.arg(ids.size()));
     if (dialog.exec() != QDialog::Accepted)
         return;
     int created = 0;

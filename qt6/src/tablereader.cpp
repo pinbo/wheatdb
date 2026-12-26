@@ -450,7 +450,7 @@ FileKind fileKind(const QString &path)
         return FileKind::Xls;
     if (info.suffix().startsWith("xls"_L1, Qt::CaseInsensitive))
         throw Error(u"%1 is not an Excel workbook, although its name ends in .%2. "
-                     "Open it in Excel and save it as .xlsx."_s.arg(path, info.suffix()));
+                    u"Open it in Excel and save it as .xlsx."_s.arg(path, info.suffix()));
     return FileKind::Csv;
 }
 

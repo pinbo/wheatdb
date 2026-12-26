@@ -109,11 +109,11 @@ QString conditionSql(const SearchField &field, const QString &expression, const 
 
 // Values in use: the last one recorded, without outliers.
 const QString currentValue = u"o.is_outlier = 0 AND o.observation_id = (SELECT MAX(x.observation_id) FROM observations x "
-                              "WHERE x.plot_id = o.plot_id AND x.trait_id = o.trait_id)"_s;
+                             u"WHERE x.plot_id = o.plot_id AND x.trait_id = o.trait_id)"_s;
 
 const QString plotTables = u"plots p CROSS JOIN trials t ON t.trial_id = p.trial_id "
-                            "CROSS JOIN germplasm g ON g.germplasm_id = p.germplasm_id "
-                            "LEFT JOIN locations l ON l.location_id = t.location_id"_s;
+                           u"CROSS JOIN germplasm g ON g.germplasm_id = p.germplasm_id "
+                           u"LEFT JOIN locations l ON l.location_id = t.location_id"_s;
 
 } // namespace
 
@@ -274,8 +274,8 @@ Database::SearchResult Database::search(const Search &search)
         if (f.level == SearchField::Trait) {
             if (search.lines) {
                 const QString mean = u"SELECT %1 FROM plots q CROSS JOIN found_plots f ON f.plot_id = q.plot_id "
-                                      "CROSS JOIN observations o ON o.plot_id = q.plot_id AND o.trait_id = %2 "
-                                      "WHERE q.germplasm_id = g.germplasm_id AND %3"_s
+                                     u"CROSS JOIN observations o ON o.plot_id = q.plot_id AND o.trait_id = %2 "
+                                     u"WHERE q.germplasm_id = g.germplasm_id AND %3"_s
                                          .arg(f.number ? u"AVG(o.value_numeric)"_s : u"GROUP_CONCAT(DISTINCT o.value_text)"_s)
                                          .arg(f.id).arg(currentValue);
                 meanSql << conditionSql(f, mean, c, &meanValues);
@@ -321,29 +321,29 @@ Database::SearchResult Database::search(const Search &search)
         run(u"CREATE TEMP TABLE IF NOT EXISTS found_plots (place INTEGER PRIMARY KEY, plot_id INTEGER UNIQUE)"_s);
         run(u"CREATE TEMP TABLE IF NOT EXISTS found_lines (place INTEGER PRIMARY KEY, germplasm_id INTEGER UNIQUE)"_s);
         run(u"CREATE TEMP TABLE IF NOT EXISTS found_means (place INTEGER, trait_id INTEGER, value, "
-             "PRIMARY KEY (place, trait_id)) WITHOUT ROWID"_s);
+            u"PRIMARY KEY (place, trait_id)) WITHOUT ROWID"_s);
         for (const QString &table : {u"found_plots"_s, u"found_lines"_s, u"found_means"_s})
             run(u"DELETE FROM temp."_s + table);
         run(u"INSERT INTO found_plots (plot_id) SELECT p.plot_id FROM %1%2 ORDER BY t.harvest_year DESC, t.trial_code, "
-             "p.range_row, p.pass_col, p.plot_id"_s.arg(plotTables, where(plotSql)), plotValues);
+            u"p.range_row, p.pass_col, p.plot_id"_s.arg(plotTables, where(plotSql)), plotValues);
         if (search.lines) {
             QStringList conditions = lineSql;
             if (aboutPlots)
                 conditions << u"EXISTS (SELECT 1 FROM plots q JOIN found_plots f ON f.plot_id = q.plot_id "
-                               "WHERE q.germplasm_id = g.germplasm_id)"_s;
+                              u"WHERE q.germplasm_id = g.germplasm_id)"_s;
             run(u"INSERT INTO found_lines (germplasm_id) SELECT g.germplasm_id FROM germplasm g%1 ORDER BY g.designation"_s
                     .arg(where(conditions + meanSql)), lineValues + meanValues);
             if (!meanSql.isEmpty())
                 run(u"DELETE FROM found_plots WHERE plot_id IN (SELECT p.plot_id FROM plots p WHERE p.germplasm_id NOT IN "
-                     "(SELECT germplasm_id FROM found_lines))"_s);
+                    u"(SELECT germplasm_id FROM found_lines))"_s);
             run(u"INSERT INTO found_means SELECT n.place, o.trait_id, COALESCE(AVG(o.value_numeric), GROUP_CONCAT(DISTINCT o.value_text)) "
-                 "FROM found_plots f CROSS JOIN plots p ON p.plot_id = f.plot_id "
-                 "CROSS JOIN found_lines n ON n.germplasm_id = p.germplasm_id "
-                 "CROSS JOIN observations o ON o.plot_id = p.plot_id WHERE %1 GROUP BY n.place, o.trait_id"_s.arg(currentValue));
+                u"FROM found_plots f CROSS JOIN plots p ON p.plot_id = f.plot_id "
+                u"CROSS JOIN found_lines n ON n.germplasm_id = p.germplasm_id "
+                u"CROSS JOIN observations o ON o.plot_id = p.plot_id WHERE %1 GROUP BY n.place, o.trait_id"_s.arg(currentValue));
         }
     });
     const Rows counts = select(u"SELECT COUNT(*), COUNT(DISTINCT p.germplasm_id), COUNT(DISTINCT p.trial_id) "
-                                "FROM found_plots f CROSS JOIN plots p ON p.plot_id = f.plot_id"_s);
+                               u"FROM found_plots f CROSS JOIN plots p ON p.plot_id = f.plot_id"_s);
     result.plotCount = counts[0][0].toLongLong();
     result.lineCount = search.lines ? scalar(u"SELECT COUNT(*) FROM found_lines"_s).toLongLong() : counts[0][1].toLongLong();
     result.trialCount = counts[0][2].toLongLong();
@@ -363,7 +363,7 @@ void Database::foundRows(const SearchResult &found, const RowSink &sink)
     QString markers;
     for (const auto &[id, name] : found.markers) {
         markers += u", (SELECT c.allele_call FROM genotype_calls c WHERE c.germplasm_id = g.germplasm_id "
-                    "AND c.marker_id = %1)"_s.arg(id);
+                   u"AND c.marker_id = %1)"_s.arg(id);
     }
     QSqlQuery rows = found.lines
         ? run(uR"(
@@ -386,7 +386,7 @@ void Database::foundRows(const SearchResult &found, const RowSink &sink)
     QSqlQuery values = found.lines
         ? run(u"SELECT place, trait_id, value FROM found_means ORDER BY place, trait_id"_s)
         : run(u"SELECT f.place, o.trait_id, COALESCE(o.value_numeric, o.value_text) FROM found_plots f "
-               "CROSS JOIN observations o ON o.plot_id = f.plot_id WHERE %1 ORDER BY f.place"_s.arg(currentValue));
+              u"CROSS JOIN observations o ON o.plot_id = f.plot_id WHERE %1 ORDER BY f.place"_s.arg(currentValue));
     QHash<qint64, int> column;
     const int fixed = (found.lines ? lineColumns : plotColumns) + int(found.markers.size());
     for (qsizetype i = 0; i < found.traits.size(); ++i)
@@ -425,7 +425,7 @@ void Database::setSubset(const SearchResult &found, const QList<qint64> *ids)
                 for (qint64 id : ids->sliced(start, std::min<qsizetype>(1000, ids->size() - start)))
                     part << id;
                 run(found.lines ? u"INSERT OR IGNORE INTO subset_plots SELECT p.plot_id FROM json_each(?) j "
-                                   "CROSS JOIN plots p ON p.germplasm_id = j.value CROSS JOIN found_plots f ON f.plot_id = p.plot_id"_s
+                                  u"CROSS JOIN plots p ON p.germplasm_id = j.value CROSS JOIN found_plots f ON f.plot_id = p.plot_id"_s
                                 : u"INSERT OR IGNORE INTO subset_plots SELECT value FROM json_each(?)"_s, {jsonList(part)});
             }
         }

@@ -179,7 +179,7 @@ void AskPanel::ask()
         return;
     const AiService service = m_chooser->service(AiChooser::Questions, u"Let the AI at %1 look things up in this database?"_s,
         u"To answer questions, it gets whatever it looks up: names, pedigrees, trial results, markers, notes and other records. It cannot change "
-         "anything, and does not get the file. Everything it got is listed beside the answers."_s);
+        u"anything, and does not get the file. Everything it got is listed beside the answers."_s);
     if (service.model.isEmpty())
         return;
     m_asked = question;

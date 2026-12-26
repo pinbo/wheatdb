@@ -185,7 +185,7 @@ ImportTrialDialog::ImportTrialDialog(Database &db, const TrialInfo *intoTrial, Q
     m_otherTable->setColumnWidth(1, 95);
     m_otherTable->horizontalHeader()->setStretchLastSection(true);
     auto *hint = new QLabel(u"Choose the trait for a column with measurements. Kept columns are shown with the plots "
-                             "and can be printed on labels."_s);
+                            u"and can be printed on labels."_s);
     hint->setWordWrap(true);
     auto *otherLayout = new QVBoxLayout(otherBox);
     otherLayout->addWidget(m_otherTable);
@@ -406,7 +406,7 @@ void ImportTrialDialog::updateMatches()
         problem = u"Choose the column with the trial code, or type one."_s;
     else if (m_table.rows.isEmpty())
         problem = u"This file has column names but no plots yet. Match the columns and click Save as Template: "
-                   "filled-in files with these columns will then be matched automatically."_s;
+                  u"filled-in files with these columns will then be matched automatically."_s;
     const qsizetype count = m_newTrial ? m_table.rows.size() : rowsOfTrial().size();
     if (problem.isEmpty() && count == 0)
         problem = u"This file is for several other trials. Close this window and use Import Trial."_s;

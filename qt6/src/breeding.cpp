@@ -238,41 +238,41 @@ Rows Database::markersCalled(const QString &search)
 Rows Database::locations()
 {
     return select(u"SELECT location_id, location_code, location_name, environment_type, latitude, "
-                   "longitude, notes FROM locations ORDER BY location_code"_s);
+                  u"longitude, notes FROM locations ORDER BY location_code"_s);
 }
 
 Rows Database::locationList()
 {
     return select(u"SELECT location_id, location_name, location_code, country_code, country_name, program, "
-                   "location_type, latitude, longitude, altitude, noaa_station_id "
-                   "FROM locations ORDER BY location_name"_s);
+                  u"location_type, latitude, longitude, altitude, noaa_station_id "
+                  u"FROM locations ORDER BY location_name"_s);
 }
 
 Rows Database::traitList()
 {
     return select(u"SELECT trait_id, trait_name, trait_code, protocol_notes, category, unit, data_type, "
-                   "min_valid, max_valid, index_weight, ontology_id FROM traits ORDER BY category, trait_name"_s);
+                  u"min_valid, max_valid, index_weight, ontology_id FROM traits ORDER BY category, trait_name"_s);
 }
 
 Rows Database::markerList()
 {
     return select(u"SELECT marker_id, marker_name, gene_or_qtl, chromosome, position_bp, "
-                   "favorable_allele, assay_type FROM markers ORDER BY chromosome, marker_name"_s);
+                  u"favorable_allele, assay_type FROM markers ORDER BY chromosome, marker_name"_s);
 }
 
 void Database::history(const RowSink &sink, const QString &search)
 {
     const QString q = like(search);
     each(u"SELECT change_id, changed_at, action, item, details FROM change_log "
-                   "WHERE action LIKE ? OR item LIKE ? OR details LIKE ? "
-                   "ORDER BY change_id DESC"_s, {q, q, q}, sink);
+                  u"WHERE action LIKE ? OR item LIKE ? OR details LIKE ? "
+                  u"ORDER BY change_id DESC"_s, {q, q, q}, sink);
 }
 
 Rows Database::progeny(qint64 id)
 {
     return select(u"SELECT germplasm_id, designation, germplasm_type, filial_generation, stage, status, "
-                   "pedigree_string FROM germplasm WHERE female_parent_id = ? OR male_parent_id = ? "
-                   "ORDER BY designation"_s, {id, id});
+                  u"pedigree_string FROM germplasm WHERE female_parent_id = ? OR male_parent_id = ? "
+                  u"ORDER BY designation"_s, {id, id});
 }
 
 Rows Database::performance(qint64 id)
@@ -306,10 +306,10 @@ QHash<qint64, Database::LineUse> Database::lineUse()
         });
     };
     collect(u"SELECT x.germplasm_id, t.trial_code FROM (SELECT DISTINCT germplasm_id, trial_id FROM plots) x "
-             "JOIN trials t ON t.trial_id = x.trial_id ORDER BY t.harvest_year DESC, t.trial_code"_s, &LineUse::trials);
+            u"JOIN trials t ON t.trial_id = x.trial_id ORDER BY t.harvest_year DESC, t.trial_code"_s, &LineUse::trials);
     collect(u"SELECT x.germplasm_id, t.trait_code FROM (SELECT DISTINCT p.germplasm_id, o.trait_id FROM plots p "
-             "CROSS JOIN observations o ON o.plot_id = p.plot_id) x "
-             "JOIN traits t ON t.trait_id = x.trait_id ORDER BY t.trait_code"_s, &LineUse::traits);
+            u"CROSS JOIN observations o ON o.plot_id = p.plot_id) x "
+            u"JOIN traits t ON t.trait_id = x.trait_id ORDER BY t.trait_code"_s, &LineUse::traits);
     return use;
 }
 
@@ -384,7 +384,7 @@ Rows Database::lineCrosses(qint64 id)
 Rows Database::lineHistory(qint64 id)
 {
     return select(u"SELECT change_id, changed_at, action, details FROM change_log WHERE item = "
-                   "'Line ' || (SELECT designation FROM germplasm WHERE germplasm_id = ?) ORDER BY change_id DESC"_s, {id});
+                  u"'Line ' || (SELECT designation FROM germplasm WHERE germplasm_id = ?) ORDER BY change_id DESC"_s, {id});
 }
 
 qint64 Database::lineOfPlot(qint64 plotId)
@@ -395,21 +395,21 @@ qint64 Database::lineOfPlot(qint64 plotId)
 Rows Database::genotypes(qint64 id)
 {
     return select(u"SELECT gc.call_id, m.gene_or_qtl, m.marker_name, m.chromosome, gc.allele_call, "
-                   "m.favorable_allele, gc.genotyping_date FROM genotype_calls gc "
-                   "JOIN markers m ON gc.marker_id = m.marker_id WHERE gc.germplasm_id = ? "
-                   "ORDER BY m.chromosome, m.marker_name"_s, {id});
+                  u"m.favorable_allele, gc.genotyping_date FROM genotype_calls gc "
+                  u"JOIN markers m ON gc.marker_id = m.marker_id WHERE gc.germplasm_id = ? "
+                  u"ORDER BY m.chromosome, m.marker_name"_s, {id});
 }
 
 Rows Database::seedOf(qint64 id)
 {
     return select(u"SELECT seed_lot_id, lot_barcode, harvest_year, storage_location, current_weight_g, "
-                   "germination_pct FROM seed_lots WHERE germplasm_id = ? ORDER BY harvest_year DESC"_s, {id});
+                  u"germination_pct FROM seed_lots WHERE germplasm_id = ? ORDER BY harvest_year DESC"_s, {id});
 }
 
 Rows Database::seedTransactions(qint64 id)
 {
     return select(u"SELECT transaction_id, transaction_date, change_g, balance_g, reason "
-                   "FROM seed_transactions WHERE seed_lot_id = ? ORDER BY transaction_id DESC"_s, {id});
+                  u"FROM seed_transactions WHERE seed_lot_id = ? ORDER BY transaction_id DESC"_s, {id});
 }
 
 QStringList Database::designations()
@@ -424,7 +424,7 @@ QList<Trait> Database::traits()
 {
     QList<Trait> list;
     for (const QVariantList &r : select(u"SELECT trait_id, trait_code, trait_name, unit, data_type, min_valid, "
-                                         "max_valid, index_weight, ontology_id FROM traits ORDER BY trait_id"_s)) {
+                                        u"max_valid, index_weight, ontology_id FROM traits ORDER BY trait_id"_s)) {
         const QString type = r[4].toString();
         list << Trait{r[0].toLongLong(), r[1].toString(), r[2].toString(), r[3].toString(),
                       type == "TEXT"_L1 || type == "CATEGORICAL"_L1, r[5], r[6], r[7].toDouble(), r[8].toString()};
@@ -441,8 +441,8 @@ PedigreeGraph Database::pedigrees()
 {
     QList<PedigreeGraph::LineRecord> lines;
     for (const QVariantList &r : select(u"SELECT germplasm_id, designation, pedigree_string, female_parent_id, "
-                                         "male_parent_id, cross_type, germplasm_type, filial_generation, stage "
-                                         "FROM germplasm ORDER BY designation"_s)) {
+                                        u"male_parent_id, cross_type, germplasm_type, filial_generation, stage "
+                                        u"FROM germplasm ORDER BY designation"_s)) {
         QStringList info;
         for (int i : {6, 7, 8, 2}) {
             if (!r[i].toString().isEmpty())
@@ -716,7 +716,7 @@ qint64 Database::createTrial(const TrialInfo &trial, const DesignSpec &design, c
             {u"experimental_design"_s, design.description()}});
         for (const PlannedPlot &p : plots) {
             run(u"INSERT INTO plots (plot_barcode, trial_id, germplasm_id, entry_number, is_check, rep, block, "
-                 "range_row, pass_col, plot_number) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"_s,
+                u"range_row, pass_col, plot_number) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"_s,
                 {u"%1-%2"_s.arg(trial.code).arg(p.number), trialId, entryIds[p.entry], p.entry + 1,
                  design.checks.contains(p.entry) ? 1 : 0, p.rep, p.block ? QVariant(p.block) : QVariant(),
                  p.range, p.pass, QString::number(p.number)});
@@ -749,7 +749,7 @@ TrialGrid Database::trialGrid(qint64 trialId)
         WHERE p.trial_id = ? ORDER BY p.range_row, p.pass_col, p.plot_id
     )"_s, {trialId});
     for (const QVariantList &r : select(u"SELECT plot_id, extra_data FROM plots WHERE trial_id = ? "
-                                        "AND extra_data IS NOT NULL"_s, {trialId})) {
+                                       u"AND extra_data IS NOT NULL"_s, {trialId})) {
         const QVariantMap values = QJsonDocument::fromJson(r[1].toString().toUtf8()).object().toVariantMap();
         grid.extras.insert(r[0].toLongLong(), values);
         for (const QString &name : values.keys()) {
@@ -785,7 +785,7 @@ void Database::setObservation(qint64 plotId, qint64 traitId, const QString &inpu
         const QString item = scalar(u"SELECT plot_barcode FROM plots WHERE plot_id = ?"_s, {plotId}).toString()
             + u' ' + trait.value(u"trait_code"_s).toString();
         const Rows old = select(u"SELECT observation_id, COALESCE(value_numeric, value_text) "
-                                 "FROM current_observations WHERE plot_id = ? AND trait_id = ?"_s, {plotId, traitId});
+                                u"FROM current_observations WHERE plot_id = ? AND trait_id = ?"_s, {plotId, traitId});
         QVariant number;
         if (!isText && !value.isEmpty()) {
             bool ok = false;
@@ -800,7 +800,7 @@ void Database::setObservation(qint64 plotId, qint64 traitId, const QString &inpu
             run(u"DELETE FROM observations WHERE plot_id = ? AND trait_id = ?"_s, {plotId, traitId});
         } else if (old.isEmpty()) {
             run(u"INSERT INTO observations (plot_id, trait_id, value_numeric, value_text, observer) "
-                 "VALUES (?, ?, ?, ?, 'manual')"_s, {plotId, traitId, number, textValue});
+                u"VALUES (?, ?, ?, ?, 'manual')"_s, {plotId, traitId, number, textValue});
         } else {
             run(u"UPDATE observations SET value_numeric = ?, value_text = ? WHERE observation_id = ?"_s,
                 {number, textValue, old[0][0]});
@@ -814,7 +814,7 @@ void Database::setOutlier(qint64 plotId, qint64 traitId, bool outlier)
 {
     transaction([&] {
         run(u"UPDATE observations SET is_outlier = ? WHERE observation_id = "
-             "(SELECT MAX(observation_id) FROM observations WHERE plot_id = ? AND trait_id = ?)"_s,
+            u"(SELECT MAX(observation_id) FROM observations WHERE plot_id = ? AND trait_id = ?)"_s,
             {outlier ? 1 : 0, plotId, traitId});
         log(u"Edit"_s, scalar(u"SELECT plot_barcode FROM plots WHERE plot_id = ?"_s, {plotId}).toString() + u' '
                 + scalar(u"SELECT trait_code FROM traits WHERE trait_id = ?"_s, {traitId}).toString(),
@@ -904,7 +904,7 @@ void Database::adjustSeed(qint64 lotId, double change, const QString &reason)
         run(u"UPDATE seed_lots SET current_weight_g = ?, is_depleted = ? WHERE seed_lot_id = ?"_s,
             {balance, balance == 0 ? 1 : 0, lotId});
         run(u"INSERT INTO seed_transactions (seed_lot_id, transaction_date, change_g, balance_g, reason) "
-             "VALUES (?, ?, ?, ?, ?)"_s,
+            u"VALUES (?, ?, ?, ?, ?)"_s,
             {lotId, QDate::currentDate().toString(Qt::ISODate), change, balance, reason + u""_s});
         log(u"Seed"_s, lot.value(u"lot_barcode"_s).toString(),
             u"%1%2 g, balance %3 g. %4"_s.arg(change > 0 ? u"+"_s : QString(), formatReal(change),

@@ -24,7 +24,7 @@ AiSettingsDialog::AiSettingsDialog(const QString &currentId, QWidget *parent)
     setMinimumWidth(600);
     auto *layout = new QVBoxLayout(this);
     auto *hint = new QLabel(u"Any service or program that works like the chat interface of OpenAI can be used. Programs such as Ollama "
-                             "and LM Studio run on this computer, so your data stay here."_s);
+                            u"and LM Studio run on this computer, so your data stay here."_s);
     hint->setWordWrap(true);
     layout->addWidget(hint);
 
