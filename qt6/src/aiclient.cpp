@@ -269,7 +269,8 @@ void AiClient::done()
         error = u"%1 has reached a limit of your account. Wait a while, or check your plan there."_s.arg(host);
     } else if (status >= 400) {
         error = u"%1 answered with error %2."_s.arg(host).arg(status);
-    } else if (reply->error() == QNetworkReply::ConnectionRefusedError) {
+    } else if (reply->error() == QNetworkReply::ConnectionRefusedError
+               || reply->errorString().contains("refused"_L1, Qt::CaseInsensitive)) { // some versions of Qt give another code
         error = u"Nothing answers at %1. Is the AI program running?"_s.arg(host);
     } else if (reply->error() == QNetworkReply::OperationCanceledError) {
         error = u"%1 took too long to answer."_s.arg(host);
