@@ -822,7 +822,7 @@ private slots:
         QCOMPARE(error, u"Stopped."_s);
         server.close();
         QVERIFY(ask({}));
-        QVERIFY(error.contains(u"running"_s));
+        QVERIFY2(error.contains(u"running"_s), qPrintable(error));
         service.model.clear();
         QVERIFY_THROWS_EXCEPTION(Error, client.chat(service, {}, {}));
     }

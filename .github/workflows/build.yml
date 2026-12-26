@@ -56,7 +56,7 @@ jobs:
 
       - name: Package
         run: |
-          cmake --install build --config Release --prefix package/WheatDB 2>&1 | tee log.txt
+          cmake --install build --config Release --prefix "$PWD/package/WheatDB" 2>&1 | tee log.txt
           version=$(sed -n 's/^project(WheatDB VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
           mkdir -p out
           if [ "$RUNNER_OS" = macOS ]; then
