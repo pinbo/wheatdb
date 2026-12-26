@@ -23,7 +23,7 @@ jobs:
       matrix:
         include:
           - {system: macOS, os: macos-15-intel, qt: "mac desktop", kit: clang_64, folder: macos,
-             options: "-DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64;arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0"}
+             options: "-DCMAKE_BUILD_TYPE=Release '-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64' -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0"}
           - {system: Windows, os: windows-2022, qt: "windows desktop", kit: win64_msvc2022_64, folder: msvc2022_64,
              options: "-A x64"}
     name: ${{ matrix.system }}
@@ -87,6 +87,7 @@ jobs:
           PYTHONIOENCODING=utf-8; export PYTHONIOENCODING
           grep -E "error|FAIL|Error|fatal" -A2 log.txt | grep -vE "^--|vcxproj\]$" > short.txt || true
           grep -E "error [A-Z]+[0-9]+" log.txt | sed -E 's/ \[.*vcxproj\]//; s/^.*(src|tests).//' | sort -u >> short.txt || true
+          tail -70 log.txt | cut -c1-200 >> short.txt
           $(command -v python3 || command -v python) -c "print('::error::' + open('short.txt', encoding='utf-8', errors='replace').read()[:15000].replace('%', '%25').replace('\n', '%0A'))"
 
       - uses: actions/upload-artifact@v7
