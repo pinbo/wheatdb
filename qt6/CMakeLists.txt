@@ -112,6 +112,10 @@ qt_generate_deploy_app_script(TARGET WheatDB
     OUTPUT_SCRIPT deploy_script
     NO_UNSUPPORTED_PLATFORM_ERROR)
 install(SCRIPT ${deploy_script})
+if(APPLE)
+    install(CODE "execute_process(COMMAND \"${CMAKE_COMMAND}\" \"-DAPP=\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/WheatDB.app\"
+        -P \"${CMAKE_CURRENT_SOURCE_DIR}/cmake/trim_bundle.cmake\" COMMAND_ERROR_IS_FATAL ANY)")
+endif()
 
 include(CTest)
 if(BUILD_TESTING)
