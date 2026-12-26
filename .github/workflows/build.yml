@@ -67,6 +67,7 @@ jobs:
             cp ../LICENSE package/WheatDB/LICENSE.txt
             (cd package && 7z a -bso0 "../out/WheatDB-$version-Windows-x64.zip" WheatDB)
           fi
+          if find package -iname '*mimer*' | grep .; then echo "error: the Mimer add-on is still in the package"; exit 1; fi
           du -sm package/WheatDB
           ls -l out
 

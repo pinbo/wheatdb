@@ -136,6 +136,8 @@ install(SCRIPT ${deploy_script})
 if(APPLE)
     install(CODE "execute_process(COMMAND \"${CMAKE_COMMAND}\" \"-DAPP=\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/WheatDB.app\"
         -P \"${CMAKE_CURRENT_SOURCE_DIR}/cmake/trim_bundle.cmake\" COMMAND_ERROR_IS_FATAL ANY)")
+elseif(WIN32) # WheatDB does not use Mimer databases
+    install(CODE "file(REMOVE \"\${QT_DEPLOY_PREFIX}/\${QT_DEPLOY_PLUGINS_DIR}/sqldrivers/qsqlmimer.dll\")")
 endif()
 
 include(CTest)
