@@ -1,6 +1,7 @@
 #include "lineprofile.h"
 
 #include "linereport.h"
+#include "picturedialogs.h"
 #include "widgets.h"
 
 #include <QCompleter>
@@ -42,10 +43,15 @@ LineProfile::LineProfile(Database &db, qint64 id, QWidget *parent) : QDialog(par
         if (!path.isEmpty() && attempt(this, u"Save Error"_s, [&] { savePdf(path); }))
             QDesktopServices::openUrl(QUrl::fromLocalFile(path));
     });
+    m_pictures = new QPushButton;
+    connect(m_pictures, &QPushButton::clicked, this, [this] {
+        showPictures(m_db, PictureOf::Line, m_visited.constLast(), m_name, this);
+        countPictures();
+    });
     auto *close = new QPushButton(u"Close"_s);
     close->setDefault(true);
     connect(close, &QPushButton::clicked, this, &QDialog::accept);
-    for (QPushButton *button : {m_back, pdf}) {
+    for (QPushButton *button : {m_back, pdf, m_pictures}) {
         button->setAutoDefault(false);
         buttons->addWidget(button);
     }
@@ -71,9 +77,17 @@ bool LineProfile::show(qint64 id)
         m_name = name;
         m_text->setHtml(report);
         setWindowTitle(u"Line Profile: "_s + name);
+        countPictures();
     }
     m_back->setEnabled(m_visited.size() > 1);
     return done;
+}
+
+void LineProfile::countPictures()
+{
+    qsizetype count = 0;
+    attempt(this, u"Database Error"_s, [&] { count = m_db.pictures(PictureOf::Line, m_visited.constLast()).size(); });
+    m_pictures->setText(count ? u"Pictures (%1)..."_s.arg(count) : u"Pictures..."_s);
 }
 
 void LineProfile::savePdf(const QString &path)

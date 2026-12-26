@@ -148,8 +148,31 @@ MarkerMatch matchAllele(const QString &call, const QString &favorable);
 QString buildPedigree(const QString &female, const QString &male, const QString &crossType,
                       const QString &backcrossGeneration = {});
 
+enum class PictureOf { Line, Plot, Trial };
+
+struct Picture {
+    qint64 id = 0;
+    QString file;     // name in the folder of pictures
+    QString original; // name when it was added
+    QString date;     // yyyy-MM-dd, or empty
+    QString note;
+    bool ofPlot = false;
+    QString line, plot, trial; // those that apply
+    int year = 0;
+    QString location;
+};
+
+struct NewPicture {
+    PictureOf kind = PictureOf::Line;
+    qint64 id = 0; // of the line, plot or trial
+    QString file;
+    QString date = {}; // if empty, from the camera or the file name
+    QString note = {};
+};
+
 class Database {
 public:
+    using Progress = std::function<bool(int, int)>; // done, total; false stops
     static QString defaultPath();
 
     // Opens the database, creating it with the standard traits and markers if needed.
@@ -157,7 +180,8 @@ public:
     // Switch to another file. If that fails, the current database stays open.
     void openExisting(const QString &path);
     void createNew(const QString &path);
-    void saveAs(const QString &path); // copies everything, then works in the copy
+    // Copies everything with the pictures, then works in the copy. Returns how many files of pictures were missing.
+    int saveAs(const QString &path, const Progress &progress = {});
     ~Database();
     Database(const Database &) = delete;
     Database &operator=(const Database &) = delete;
@@ -324,6 +348,21 @@ public:
     QList<ChartRecord> chartRecords(const QList<qint64> &trialIds, const QList<qint64> &traitIds, int *outliers = nullptr,
                                     bool subsetOnly = false);
 
+    // Pictures are files in a folder beside the database. Those of a line or a trial include those of its plots.
+    // Removed ones are moved to a folder inside it, so that backups still find them.
+    QString pictureFolder() const;
+    QString pictureFile(const QString &name) const; // full path, empty if it is missing
+    QList<Picture> pictures(PictureOf kind, qint64 id);
+    QHash<qint64, int> linePictures(); // number by line, with those of its plots
+    QHash<qint64, int> plotPictures(qint64 trialId);
+    struct AddedPictures {
+        int added = 0, duplicates = 0;
+        QStringList problems;
+    };
+    AddedPictures addPictures(const QList<NewPicture> &pictures, const Progress &progress = {});
+    void changePicture(qint64 id, const QString &date, const QString &note);
+    void removePictures(const QList<qint64> &ids);
+
     qint64 addSeedLot(const QVariantMap &values, double weight);
     void adjustSeed(qint64 seedLotId, double change, const QString &reason);
 
@@ -371,6 +410,9 @@ private:
     void open(const QString &path, Mode mode);
     void migrate(bool existing);
     void log(const QString &action, const QString &item, const QString &details = {});
+    QStringList takePictures(const QString &condition, qint64 id); // removes the records, returns the files
+    void putAway(const QStringList &files); // those without a record
+    int copyPictures(const QString &database, const Progress &progress, QStringList *written);
     int storeValues(qint64 plotId, const Table &table, qsizetype row, const QList<Trait> &traits, bool firstRow,
                     QStringList *warnings);
     AccessionResult readAccessions(const Table &table, bool overwrite, bool write, QStringList *warnings);

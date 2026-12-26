@@ -303,6 +303,7 @@ QString Database::mergeLines(qint64 keepId, qint64 removeId)
             return count;
         };
         const qint64 plots = move(u"plots"_s, u"germplasm_id"_s), lots = move(u"seed_lots"_s, u"germplasm_id"_s);
+        move(u"pictures"_s, u"germplasm_id"_s);
         const qint64 crosses = move(u"crosses"_s, u"female_germplasm_id"_s) + move(u"crosses"_s, u"male_germplasm_id"_s)
             + move(u"crosses"_s, u"resulting_germplasm_id"_s);
         const qint64 progeny = move(u"germplasm"_s, u"female_parent_id"_s) + move(u"germplasm"_s, u"male_parent_id"_s);

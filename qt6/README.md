@@ -9,7 +9,7 @@ The default database is `~/BreedingDB/master_wheat.sqlite`. The **Database** but
 - *New Database*: start an empty one, with the standard traits and markers.
 - *Open Database* / *Open Recent*: switch to another file. The app reopens the last one used.
 - *Save As*: copy everything to a new file or folder and continue there. The earlier file stays as it was.
-- *Back Up Now*: save a dated copy in the `Backups` folder next to the database.
+- *Back Up Now*: save a dated copy in the `Backups` folder next to the database. It does not include picture files.
 
 Existing files are never overwritten. To go back to a backup, open it and use *Save As*. Move a database
 with *Save As* rather than in Finder while the app is open.
@@ -98,6 +98,27 @@ Double-click a line in Germplasm, Search, Trials & Plots, Analysis & Selection o
 *View > Line Profile* (Cmd/Ctrl+L) and type a name. One page shows the details, parents, results compared with the checks,
 every trial with ranks, markers, seed, crosses, progeny, and past decisions such as stage changes. Click a parent or
 progeny to go to its page. *Save as PDF* makes a copy to print.
+
+## Pictures
+
+Lines, plots and trials can have pictures:
+
+- **Germplasm**: select a line and use *Pictures...*. The list also has a column with the number of pictures.
+- **Trials & Plots**: *Pictures* for the trial or the selected plot, or right-click a plot.
+- **Line Profile**: *Pictures...*.
+
+Add files with the button or drag them into the window. The pictures of a line or a trial include those of its plots.
+Double-click one to see it larger, and again for its full size. The date comes from the camera or the file name, and can
+be changed together with a note.
+
+*File > Import > Pictures of Plots* adds a whole folder. The file names must start with the plot barcode, such as
+`PLOT123.jpg`, `PLOT123_1.jpg` or `PLOT123 spike.jpg`. You see which file goes to which plot before anything is added.
+
+The files are copied to a folder beside the database, for `master_wheat.sqlite` to `master_wheat_pictures`. **Keep the two
+together** when you copy or move the database yourself. *Save As* copies both. Pictures that you remove, or that belong to a
+deleted line or trial, are moved to the folder `Removed` inside it, so that older backups still show them. JPEG, PNG and BMP
+work everywhere. On a Mac, HEIC pictures of iPhones and TIFF are converted to JPEG when they are added; on Windows, save them
+as JPEG first.
 
 ## Comparing lines with checks over years
 

@@ -62,6 +62,7 @@ private:
     QLabel *m_trialsLabel;
     DataTable *m_trials;
     QHash<qint64, Database::LineUse> m_use;
+    QHash<qint64, int> m_pictures; // number by line
 };
 
 class CrossesPage : public Page {

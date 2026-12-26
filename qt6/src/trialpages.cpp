@@ -7,6 +7,7 @@
 #include "fieldmap.h"
 #include "labeldialog.h"
 #include "lineprofile.h"
+#include "picturedialogs.h"
 #include "settings.h"
 #include "trialchooser.h"
 #include "widgets.h"
@@ -296,6 +297,26 @@ TrialsPage::TrialsPage(Database &db) : Page(db)
     addButton(top, u"Import Trial..."_s, [this] { importTrial(false); });
     addButton(top, u"Import Phenotypes..."_s, [this] { importPhenotypes(); })
         ->setToolTip(u"Read trait values for plots of any trial, matched by plot name."_s);
+    auto *pictures = new QPushButton(u"Pictures"_s);
+    pictures->setToolTip(u"See and add pictures of this trial and its plots"_s);
+    auto *pictureMenu = new QMenu(pictures);
+    pictureMenu->addAction(u"Of This Trial..."_s, this, [this] {
+        if (trialId() && showPictures(m_db, PictureOf::Trial, trialId(), trialCode(), this)) {
+            loadGrid();
+            emit changed();
+        }
+    });
+    pictureMenu->addAction(u"Of the Selected Plot..."_s, this, [this] {
+        const int row = m_showMap->isChecked() ? -1 : m_table->currentRow();
+        if (row < 0 || m_table->isRowHidden(row))
+            QMessageBox::information(this, u"Pictures"_s, u"Select a plot in the table first."_s);
+        else
+            showPlotPictures(m_table->rowId(row));
+    });
+    pictureMenu->addSeparator();
+    pictureMenu->addAction(u"Import Folder of Plot Pictures..."_s, this, &TrialsPage::importPictures);
+    pictures->setMenu(pictureMenu);
+    top->addWidget(pictures);
     addButton(top, u"Edit Trial..."_s, [this] { editTrial(); });
     addButton(top, u"Delete Trial..."_s, [this] { deleteTrial(); });
 
@@ -409,11 +430,13 @@ void TrialsPage::loadGrid()
 {
     attempt(this, u"Database Error"_s, [this] {
         m_grid = {};
+        m_pictures.clear();
         m_columns.clear();
         m_info->setText(m_trials->count() ? m_trials->currentData(Qt::UserRole + 2).toString()
                                           : u"No trials yet. Create one or import a file."_s);
         if (trialId()) {
             m_grid = m_db.trialGrid(trialId());
+            m_pictures = m_db.plotPictures(trialId());
             m_columns = m_grid.traits;
             const QList<qint64> extra = m_extraTraits.value(trialId());
             for (const Trait &t : m_db.traits()) {
@@ -509,6 +532,8 @@ void TrialsPage::drawMap()
         plot.tip += u"\nRange %1, pass %2\nRep %3"_s.arg(p[8].toString(), p[9].toString(), p[6].toString());
         if (p[7].isValid())
             plot.tip += u", block %1"_s.arg(p[7].toString());
+        if (const int count = m_pictures.value(p[0].toLongLong()))
+            plot.tip += count == 1 ? u"\n1 picture"_s : u"\n%1 pictures"_s.arg(count);
         if (v.value.isValid() && !v.outlier && high > low)
             plot.color = scaleColor((v.value.toDouble() - low) / (high - low));
         else if (!traitId && check)
@@ -554,6 +579,10 @@ void TrialsPage::showCellMenu(const QPoint &position)
 {
     const QTableWidgetItem *item = m_table->itemAt(position);
     const qint64 traitId = item ? item->data(TraitRole).toLongLong() : 0;
+    const auto addPictures = [&](QMenu &menu) {
+        const int count = m_pictures.value(m_table->rowId(item->row()));
+        return menu.addAction(count ? u"Pictures of This Plot (%1)..."_s.arg(count) : u"Pictures of This Plot..."_s);
+    };
     if (item && item->column() == 2) {
         const qint64 plot = m_table->rowId(item->row());
         const bool check = std::any_of(m_grid.plots.cbegin(), m_grid.plots.cend(),
@@ -561,7 +590,12 @@ void TrialsPage::showCellMenu(const QPoint &position)
         QMenu menu;
         const QAction *profile = menu.addAction(u"Line Profile..."_s);
         const QAction *mark = menu.addAction(check ? u"Not a check in this trial"_s : u"Mark as a check in this trial"_s);
+        const QAction *pictures = addPictures(menu);
         const QAction *chosen = menu.exec(m_table->viewport()->mapToGlobal(position));
+        if (chosen == pictures && chosen) {
+            showPlotPictures(plot);
+            return;
+        }
         qint64 line = 0;
         if (!chosen || !attempt(this, u"Database Error"_s, [&] { line = m_db.lineOfPlot(plot); }))
             return;
@@ -573,17 +607,43 @@ void TrialsPage::showCellMenu(const QPoint &position)
         }
         return;
     }
-    if (traitId == 0 || item->text().isEmpty())
+    if (!item)
         return;
-    const qint64 plotId = item->data(Qt::UserRole).toLongLong();
+    const qint64 plotId = m_table->rowId(item->row());
     const bool outlier = m_grid.values.value({plotId, traitId}).outlier;
     QMenu menu;
-    menu.addAction(outlier ? u"Use this value again"_s : u"Mark as outlier (leave out of analysis)"_s);
-    if (menu.exec(m_table->viewport()->mapToGlobal(position))
+    const QAction *mark = traitId == 0 || item->text().isEmpty() ? nullptr : menu.addAction(outlier ? u"Use this value again"_s : u"Mark as outlier (leave out of analysis)"_s);
+    addPictures(menu);
+    const QAction *chosen = menu.exec(m_table->viewport()->mapToGlobal(position));
+    if (chosen && chosen != mark)
+        showPlotPictures(plotId);
+    else if (chosen
         && attempt(this, u"Save Error"_s, [&] { m_db.setOutlier(plotId, traitId, !outlier); })) {
         loadGrid();
         emit changed();
     }
+}
+
+void TrialsPage::showPlotPictures(qint64 plotId)
+{
+    QString barcode;
+    for (const QVariantList &p : std::as_const(m_grid.plots)) {
+        if (p[0].toLongLong() == plotId)
+            barcode = p[1].toString();
+    }
+    if (showPictures(m_db, PictureOf::Plot, plotId, barcode, this)) {
+        attempt(this, u"Database Error"_s, [this] { m_pictures = m_db.plotPictures(trialId()); });
+        drawMap();
+        emit changed();
+    }
+}
+
+void TrialsPage::importPictures()
+{
+    if (!importPlotPictures(m_db, this))
+        return;
+    loadGrid();
+    emit changed();
 }
 
 void TrialsPage::addTraitColumn()
@@ -766,7 +826,7 @@ void TrialsPage::editTrial()
 void TrialsPage::deleteTrial()
 {
     if (!trialId()
-        || !confirm(u"Delete Trial"_s, u"Delete %1 with its %2 plots and all their data?\n\nA backup is saved first."_s
+        || !confirm(u"Delete Trial"_s, u"Delete %1 with its %2 plots, data and pictures?\n\nA backup is saved first."_s
                                            .arg(trialCode()).arg(m_grid.plots.size())))
         return;
     QString file;

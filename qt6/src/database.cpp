@@ -204,14 +204,26 @@ void Database::createNew(const QString &path)
     open(path, Mode::New);
 }
 
-void Database::saveAs(const QString &path)
+int Database::saveAs(const QString &path, const Progress &progress)
 {
     if (QFileInfo::exists(path))
         throw Error(u"%1 already exists. Choose a new name, so that no data is overwritten."_s.arg(path));
     if (!QDir().mkpath(QFileInfo(path).absolutePath()))
         throw Error(u"Cannot create folder %1"_s.arg(QFileInfo(path).absolutePath()));
-    run(u"VACUUM INTO ?"_s, {path});
-    open(path, Mode::Existing);
+    QStringList pictures;
+    try {
+        run(u"VACUUM INTO ?"_s, {path});
+        const int missing = copyPictures(path, progress, &pictures);
+        open(path, Mode::Existing);
+        return missing;
+    } catch (...) {
+        QFile::remove(path);
+        for (const QString &file : std::as_const(pictures))
+            QFile::remove(file);
+        if (!pictures.isEmpty())
+            QDir().rmdir(QFileInfo(pictures.constFirst()).absolutePath());
+        throw;
+    }
 }
 
 void Database::open(const QString &path, Mode mode)
@@ -379,7 +391,7 @@ void Database::applySchema()
 
 void Database::migrate(bool existing)
 {
-    constexpr int latest = 4;
+    constexpr int latest = 5;
     const int version = scalar(u"PRAGMA user_version"_s).toInt();
     if (version > latest)
         throw Error(u"This database was made by a newer version of WheatDB. Please update the app."_s);

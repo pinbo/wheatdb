@@ -52,6 +52,7 @@ public:
     void importTrial(bool intoSelected);
     void importPhenotypes();
     void importFieldBookApp();
+    void importPictures(); // of plots, from a folder
     void showPlot(qint64 trialId, qint64 plotId);
 
 private:
@@ -61,6 +62,7 @@ private:
     void drawMap();
     void saveCell(QTableWidgetItem *item);
     void showCellMenu(const QPoint &position);
+    void showPlotPictures(qint64 plotId);
     void addTraitColumn();
     void editTrial();
     void deleteTrial();
@@ -78,6 +80,7 @@ private:
     QWidget *m_mapTools; // zoom and color scale
     QLabel *m_mapScale;
     TrialGrid m_grid;
+    QHash<qint64, int> m_pictures; // number by plot
     QList<Trait> m_columns; // traits shown in the table
     QHash<qint64, QList<qint64>> m_extraTraits; // empty columns added by the user, per trial
 };

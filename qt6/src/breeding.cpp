@@ -30,6 +30,7 @@ const TableInfo &tableInfo(const QString &table)
     static const QHash<QString, TableInfo> tables{
         {u"germplasm"_s, {u"germplasm_id"_s, u"designation"_s, u"Line"_s}},
         {u"crosses"_s, {u"cross_id"_s, u"cross_code"_s, u"Cross"_s}},
+        {u"plots"_s, {u"plot_id"_s, u"plot_barcode"_s, u"Plot"_s}},
         {u"trials"_s, {u"trial_id"_s, u"trial_code"_s, u"Trial"_s}},
         {u"seed_lots"_s, {u"seed_lot_id"_s, u"lot_barcode"_s, u"Seed lot"_s}},
         {u"locations"_s, {u"location_id"_s, u"location_code"_s, u"Location"_s}},
@@ -535,9 +536,14 @@ void Database::remove(const QString &table, qint64 id)
 {
     const TableInfo &info = tableInfo(table);
     const QString name = record(table, id).value(info.label).toString();
+    QStringList pictures;
     try {
         transaction([&] {
+            if (table == "germplasm"_L1)
+                pictures = takePictures(u"germplasm_id = ?"_s, id);
             if (table == "trials"_L1) {
+                pictures = takePictures(u"trial_id = ?"_s, id)
+                    + takePictures(u"plot_id IN (SELECT plot_id FROM plots WHERE trial_id = ?)"_s, id);
                 run(u"DELETE FROM observations WHERE plot_id IN (SELECT plot_id FROM plots WHERE trial_id = ?)"_s, {id});
                 run(u"DELETE FROM plots WHERE trial_id = ?"_s, {id});
             }
@@ -549,6 +555,7 @@ void Database::remove(const QString &table, qint64 id)
             throw Error(u"%1 %2 cannot be deleted because other records use it."_s.arg(info.title, name));
         throw;
     }
+    putAway(pictures);
 }
 
 qint64 Database::saveLocation(qint64 id, QVariantMap values)

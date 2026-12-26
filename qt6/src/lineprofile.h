@@ -16,9 +16,12 @@ public:
     void savePdf(const QString &path);
 
 private:
+    void countPictures();
+
     Database &m_db;
     QTextBrowser *m_text;
     QPushButton *m_back;
+    QPushButton *m_pictures;
     QList<qint64> m_visited; // the last one is shown
     QString m_name;
 };

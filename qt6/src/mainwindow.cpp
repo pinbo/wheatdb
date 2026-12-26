@@ -6,6 +6,7 @@
 #include "datacheckpage.h"
 #include "lineprofile.h"
 #include "pedigreepage.h"
+#include "picturedialogs.h"
 #include "rpage.h"
 #include "searchpage.h"
 #include "settings.h"
@@ -106,6 +107,10 @@ void MainWindow::createMenus()
     import->addAction(u"Results of the Field Book App..."_s, this, [this] {
         m_tabs->setCurrentWidget(m_trials);
         m_trials->importFieldBookApp();
+    });
+    import->addAction(u"Pictures of Plots..."_s, this, [this] {
+        m_tabs->setCurrentWidget(m_trials);
+        m_trials->importPictures();
     });
     file->addSeparator();
     file->addAction(u"Save As..."_s, QKeySequence::SaveAs, this, &MainWindow::saveAs);
@@ -331,9 +336,15 @@ void MainWindow::saveAs()
     const QString path = QFileDialog::getSaveFileName(
         this, u"Save Database As"_s, current.absolutePath() + u'/' + current.completeBaseName() + u"_copy.sqlite"_s,
         fileFilter, nullptr, QFileDialog::DontConfirmOverwrite);
-    if (!path.isEmpty() && switchDatabase([&] { m_db.saveAs(withSuffix(path)); })) {
+    int missing = 0;
+    if (!path.isEmpty() && switchDatabase([&] {
+            withProgress(this, u"Copying pictures..."_s, [&](const Database::Progress &progress) {
+                missing = m_db.saveAs(withSuffix(path), progress);
+            });
+        })) {
         showResult(this, u"Database Saved"_s,
-                   u"You are now working in:\n%1\n\nThe earlier file stays as it was:\n%2"_s.arg(m_db.path(), old));
+                   u"You are now working in:\n%1\n\nThe earlier file stays as it was:\n%2"_s.arg(m_db.path(), old)
+                       + (missing ? u"\n\n%1 pictures could not be copied, because their files are missing."_s.arg(missing) : QString()));
     }
 }
 

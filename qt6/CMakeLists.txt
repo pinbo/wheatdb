@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(WheatDB VERSION 0.1.9 LANGUAGES CXX)
+project(WheatDB VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,6 +33,7 @@ qt_add_library(wheatcore STATIC
     src/lookup.cpp src/lookup.h
     src/manualsql.cpp
     src/pedigree.cpp src/pedigree.h
+    src/pictures.cpp src/pictures.h
     src/report.cpp src/report.h
     src/rrunner.cpp src/rrunner.h
     src/search.cpp src/search.h
@@ -70,7 +71,7 @@ endif()
 # The first version of the database, and the upgrades applied on top of it, in order.
 qt_add_resources(wheatcore "assets" PREFIX "/" FILES schema.sql)
 qt_add_resources(wheatcore "migrations" PREFIX "/" FILES migrations/001.sql migrations/002.sql migrations/003.sql
-    migrations/004.sql)
+    migrations/004.sql migrations/005.sql)
 
 file(GLOB R_SCRIPTS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS r/*.R)
 qt_add_resources(wheatcore "scripts" PREFIX "/" FILES ${R_SCRIPTS})
@@ -92,6 +93,7 @@ qt_add_executable(WheatDB
     src/mainwindow.cpp src/mainwindow.h
     src/pages.cpp src/pages.h
     src/pedigreepage.cpp src/pedigreepage.h
+    src/picturedialogs.cpp src/picturedialogs.h
     src/fieldbookdialog.cpp src/fieldbookdialog.h
     src/fieldmap.cpp src/fieldmap.h
     src/lineprofile.cpp src/lineprofile.h
@@ -147,7 +149,7 @@ if(BUILD_TESTING)
     set_target_properties(test_core PROPERTIES MACOSX_BUNDLE OFF)
     target_compile_definitions(test_core PRIVATE SCHEMA_FILE="${CMAKE_CURRENT_SOURCE_DIR}/schema.sql"
         TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
-    target_link_libraries(test_core PRIVATE wheatcore Qt6::Test)
+    target_link_libraries(test_core PRIVATE wheatcore Qt6::Gui Qt6::Test)
     add_test(NAME core COMMAND test_core)
     qt_add_executable(test_table tests/test_table.cpp src/widgets.cpp src/widgets.h src/fieldmap.cpp src/fieldmap.h)
     set_target_properties(test_table PROPERTIES MACOSX_BUNDLE OFF)

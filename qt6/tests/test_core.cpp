@@ -10,14 +10,18 @@
 #include "settings.h"
 #include "filter.h"
 #include "labels.h"
+#include "pictures.h"
 #include "trialimport.h"
 
 #include <QDir>
 #include <QFile>
+#include <QImage>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMap>
+#include <QProcess>
 #include <QSet>
 #include <QStandardPaths>
 #include <QTcpServer>
@@ -1044,6 +1048,137 @@ private slots:
         storeKey(id, {});
     }
 #endif
+
+    void pictures()
+    {
+        const QString home = newPath(u"pictures"_s);
+        QVERIFY(QDir().mkpath(home + u"/new/sub"_s));
+        const auto draw = [&](const QString &name, int shade, const char *format = "JPG", const QByteArray &date = {}) {
+            QImage image(64, 48, QImage::Format_RGB32);
+            image.fill(QColor(shade, 120, 40));
+            const QString path = home + u"/new/"_s + name;
+            if (!image.save(path, format))
+                qFatal("cannot write the picture");
+            if (!date.isEmpty()) { // as a comment, which is found like the text of a camera
+                QFile file(path);
+                if (!file.open(QIODevice::ReadWrite))
+                    qFatal("cannot change the picture");
+                QByteArray data = file.readAll();
+                const qsizetype size = date.size() + 2;
+                data.insert(2, QByteArray("\xff\xfe") + char(size >> 8) + char(size & 255) + date);
+                file.seek(0);
+                file.write(data);
+            }
+            return path;
+        };
+        const QString path = home + u"/a.sqlite"_s;
+        Database db(path);
+        db.importFieldBook(csv("plot_barcode,designation,rep,range_row,pass_col,GY_BUAC\n"
+                               "P1,Line/A,1,1,1,50\nP12,B,1,1,2,60\nP1-2,B,2,2,1,55\n"), trial());
+        const qint64 a = db.germplasmId(u"Line/A"_s), b = db.germplasmId(u"B"_s);
+        const QHash<QString, Database::PlotPlace> places = db.plotPlaces();
+        const qint64 p1 = places[u"P1"_s].id;
+
+        // Dates, from the camera first
+        const QString spike = draw(u"IMG_1.jpg"_s, 10, "JPG", "2026:06:02 10:00:00 2026:05:01 09:30:00");
+        QCOMPARE(pictureDate(spike, u"IMG_20240101.jpg"_s), u"2026-05-01"_s);
+        const QString plain = draw(u"P1_2026-05-20-10-11-12.jpg"_s, 20);
+        QCOMPARE(pictureDate(plain, u"P1_2026-05-20-10-11-12.jpg"_s), u"2026-05-20"_s);
+        QCOMPARE(pictureDate(plain, u"DSC20269999.jpg"_s), QString());
+        QCOMPARE(pictureDate(plain, u"IMG_20250611_1.jpg"_s), u"2025-06-11"_s);
+
+        // Adding to a line, a plot and a trial
+        QFile text(home + u"/new/fake.jpg"_s);
+        QVERIFY(text.open(QIODevice::WriteOnly) && text.write("not a picture") > 0);
+        text.close();
+        Database::AddedPictures added = db.addPictures({{PictureOf::Line, a, spike, {}, u" Spikes "_s}, {PictureOf::Line, a, spike},
+                                                        {PictureOf::Plot, p1, plain}, {PictureOf::Trial, 1, draw(u"field.png"_s, 30, "PNG"), u"2026-04-01"_s},
+                                                        {PictureOf::Line, a, text.fileName()}, {PictureOf::Line, a, home + u"/none.jpg"_s}});
+        QCOMPARE(added.added, 3);
+        QCOMPARE(added.duplicates, 1);
+        QCOMPARE(added.problems.size(), 2);
+        QVERIFY(QFile::exists(spike)); // a copy was made
+        QCOMPARE(db.pictureFolder(), home + u"/a_pictures"_s);
+        QList<Picture> list = db.pictures(PictureOf::Line, a); // the newest first
+        QCOMPARE(list.size(), 2);
+        QVERIFY(list[0].ofPlot && list[0].plot == u"P1"_s && list[0].trial == u"T1"_s && list[0].year == 2026);
+        QCOMPARE(list[0].location, u"Bushland"_s);
+        QCOMPARE(list[1].note, u"Spikes"_s);
+        QCOMPARE(list[1].date, u"2026-05-01"_s);
+        QVERIFY(list[1].file.startsWith(u"Line_A_"_s) && list[1].file.endsWith(u".jpg"_s));
+        QCOMPARE(QImageReader(db.pictureFile(list[1].file)).size(), QSize(64, 48));
+        QCOMPARE(db.pictures(PictureOf::Trial, 1).size(), 2);
+        QCOMPARE(db.pictures(PictureOf::Plot, p1).size(), 1);
+        QCOMPARE(db.linePictures(), (QHash<qint64, int>{{a, 2}}));
+        QCOMPARE(db.plotPictures(1), (QHash<qint64, int>{{p1, 1}}));
+        db.changePicture(list[1].id, u"2026-05-03"_s, {});
+        QCOMPARE(db.pictures(PictureOf::Line, a)[1].date, u"2026-05-03"_s);
+        QVERIFY(db.pictures(PictureOf::Line, a)[1].note.isEmpty());
+
+        // Names of plots at the start of file names
+        const PlotNames names(places);
+        QCOMPARE(names.plotOf(u"P1.jpg"_s), u"P1"_s);
+        QCOMPARE(names.plotOf(u"p12_3.JPG"_s), u"P12"_s);
+        QCOMPARE(names.plotOf(u"P1-2 spike.jpg"_s), u"P1-2"_s);
+        QCOMPARE(names.plotOf(u"P1-3.jpg"_s), u"P1"_s);
+        QVERIFY(names.plotOf(u"P123.jpg"_s).isEmpty() && names.plotOf(u"IMG_P1.jpg"_s).isEmpty());
+        const PlotNames same({{u"A/1"_s, {1, u"T"_s}}, {u"a:1"_s, {2, u"T"_s}}, {u"B/1"_s, {3, u"T"_s}}});
+        QVERIFY(same.plotOf(u"A_1.jpg"_s).isEmpty()); // either of two
+        QCOMPARE(same.plotOf(u"B_1.jpg"_s), u"B/1"_s);
+
+        // Stopping leaves nothing behind
+        const auto fileCount = [](const QString &folder) { return QDir(folder).entryList(QDir::Files).size(); };
+        QCOMPARE(fileCount(db.pictureFolder()), 3);
+        const QString more = draw(u"more.jpg"_s, 40), last = draw(u"last.jpg"_s, 50);
+        QVERIFY_THROWS_EXCEPTION(Error, db.addPictures({{PictureOf::Line, b, more}, {PictureOf::Line, b, last}},
+                                                       [](int done, int) { return done < 1; }));
+        QCOMPARE(fileCount(db.pictureFolder()), 3);
+        QVERIFY(db.pictures(PictureOf::Line, b).isEmpty());
+
+        // A backup finds the pictures, also after they were removed
+        const QString backup = db.backup();
+        const QString file = list[1].file;
+        db.removePictures({list[1].id});
+        QCOMPARE(db.pictures(PictureOf::Line, a).size(), 1);
+        QCOMPARE(fileCount(db.pictureFolder()), 2);
+        QCOMPARE(fileCount(db.pictureFolder() + u"/Removed"_s), 1);
+        {
+            Database old(backup);
+            QCOMPARE(old.pictures(PictureOf::Line, a).size(), 2);
+            QVERIFY(!old.pictureFile(file).isEmpty());
+            QCOMPARE(old.saveAs(home + u"/restored.sqlite"_s), 0);
+            QCOMPARE(fileCount(home + u"/restored_pictures"_s), 3);
+            QCOMPARE(old.pictureFile(file), home + u"/restored_pictures/"_s + file);
+        }
+
+        // Save As takes the pictures along, or changes nothing
+        QVERIFY_THROWS_EXCEPTION(Error, db.saveAs(home + u"/b.sqlite"_s, [](int done, int) { return done < 1; }));
+        QVERIFY(!QFile::exists(home + u"/b.sqlite"_s) && !QDir(home + u"/b_pictures"_s).exists());
+        QCOMPARE(db.path(), path);
+        QVERIFY(QFile::remove(db.pictureFile(db.pictures(PictureOf::Plot, p1)[0].file)));
+        QCOMPARE(db.saveAs(home + u"/b.sqlite"_s), 1); // one is missing
+        QCOMPARE(fileCount(home + u"/b_pictures"_s), 1);
+        QCOMPARE(fileCount(home + u"/a_pictures"_s), 1); // the old ones stay
+
+        // A line that is merged gives its pictures away, a deleted trial takes them along
+        QCOMPARE(db.addPictures({{PictureOf::Line, b, more}}).added, 1);
+        db.mergeLines(a, b);
+        QCOMPARE(db.pictures(PictureOf::Line, a).size(), 2);
+        db.remove(u"trials"_s, 1);
+        QCOMPARE(db.pictures(PictureOf::Line, a).size(), 1);
+        QCOMPARE(fileCount(home + u"/b_pictures"_s), 1);
+        db.remove(u"germplasm"_s, a);
+        QCOMPARE(fileCount(home + u"/b_pictures"_s), 0);
+        QCOMPARE(fileCount(home + u"/b_pictures/Removed"_s), 2); // the third file was missing
+
+#ifdef Q_OS_MACOS // pictures of iPhones become JPEG
+        const qint64 c = db.save(u"germplasm"_s, 0, {{u"designation"_s, u"C"_s}});
+        const QString tiff = home + u"/new/x.tiff"_s;
+        QCOMPARE(QProcess::execute(u"/usr/bin/sips"_s, {u"-s"_s, u"format"_s, u"tiff"_s, more, u"--out"_s, tiff}), 0);
+        QCOMPARE(db.addPictures({{PictureOf::Line, c, tiff}, {PictureOf::Line, c, tiff}}).duplicates, 1);
+        QVERIFY(db.pictures(PictureOf::Line, c)[0].file.endsWith(u".jpg"_s));
+#endif
+    }
 
     void reportOfResults()
     {

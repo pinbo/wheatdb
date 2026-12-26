@@ -1,5 +1,5 @@
-# Run after macdeployqt, which adds every plugin of these kinds. WheatDB only shows PNG images, which Qt reads
-# without a plugin, and does not use the on-screen keyboard, which brings all of Qt Quick, or Mimer databases.
+# Run after macdeployqt, which adds every plugin of these kinds. WheatDB only shows PNG and JPEG images. Qt reads
+# PNG without a plugin. It does not use the on-screen keyboard, which brings all of Qt Quick, or Mimer databases.
 # With APP set to the bundle: removes the plugins, and the libraries that only they needed.
 set(contents "${APP}/Contents")
 if(NOT IS_DIRECTORY "${contents}/Frameworks")
@@ -43,7 +43,9 @@ function(find_unused result)
 endfunction()
 
 find_unused(keep) # may be loaded in another way
-file(REMOVE_RECURSE "${contents}/PlugIns/platforminputcontexts" "${contents}/PlugIns/imageformats"
+file(GLOB images "${contents}/PlugIns/imageformats/*")
+list(FILTER images EXCLUDE REGEX "/libqjpeg\\.dylib$")
+file(REMOVE_RECURSE "${contents}/PlugIns/platforminputcontexts" ${images}
     "${contents}/PlugIns/iconengines" "${contents}/PlugIns/sqldrivers/libqsqlmimer.dylib")
 while(TRUE)
     find_unused(unused)

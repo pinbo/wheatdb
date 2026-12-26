@@ -3,6 +3,7 @@
 #include "columnimport.h"
 #include "dialogs.h"
 #include "lineprofile.h"
+#include "picturedialogs.h"
 #include "widgets.h"
 
 #include <QTimer>
@@ -106,6 +107,13 @@ GermplasmPage::GermplasmPage(Database &db) : Page(db)
         if (const qint64 id = oneSelected(m_table))
             showLineProfile(m_db, id, this);
     });
+    addButton(actions, u"Pictures..."_s, [this] {
+        const qint64 id = oneSelected(m_table);
+        QString name;
+        if (id && attempt(this, u"Database Error"_s, [&] { name = m_db.record(u"germplasm"_s, id)[u"designation"_s].toString(); })
+            && showPictures(m_db, PictureOf::Line, id, name, this))
+            emit changed();
+    })->setToolTip(u"See and add pictures of the selected line, also those of its plots."_s);
     addButton(actions, u"Set Stage / Status..."_s, [this] { setStage(); });
     addButton(actions, u"Derive Lines..."_s, [this] { derive(); });
     addButton(actions, u"Pedigree Tree"_s, [this] {
@@ -123,7 +131,7 @@ GermplasmPage::GermplasmPage(Database &db) : Page(db)
     actions->addStretch();
     addButton(actions, u"Delete..."_s, [this] {
         const qint64 id = oneSelected(m_table);
-        if (id && confirm(u"Delete Line"_s, u"Delete this line? To keep its history, set its status to Discarded instead."_s)
+        if (id && confirm(u"Delete Line"_s, u"Delete this line and its pictures? To keep its history, set its status to Discarded instead."_s)
             && attempt(this, u"Delete Error"_s, [&] { m_db.remove(u"germplasm"_s, id); }))
             emit changed();
     });
@@ -159,7 +167,10 @@ GermplasmPage::GermplasmPage(Database &db) : Page(db)
 
 void GermplasmPage::refresh()
 {
-    attempt(this, u"Database Error"_s, [this] { m_use = m_db.lineUse(); });
+    attempt(this, u"Database Error"_s, [this] {
+        m_use = m_db.lineUse();
+        m_pictures = m_db.linePictures();
+    });
     listLines();
 }
 
@@ -231,6 +242,8 @@ void GermplasmPage::listLines()
                 headers << optional[i];
             }
         }
+        if (!m_pictures.isEmpty())
+            headers << u"Pictures"_s;
         m_table->setSource(headers + extraNames, [=, this](const RowSink &sink) {
             lines([&](const QVariantList &line) {
                 const Database::LineUse use = m_use.value(line[0].toLongLong());
@@ -238,6 +251,10 @@ void GermplasmPage::listLines()
                 row << use.trials << use.traits << line.sliced(own, always - own);
                 for (qsizetype column : filled)
                     row << line[column];
+                if (!m_pictures.isEmpty()) {
+                    const int count = m_pictures.value(line[0].toLongLong());
+                    row << (count ? QVariant(count) : QVariant());
+                }
                 if (!extraNames.isEmpty()) {
                     const QVariantMap values = extras(line);
                     for (const QString &name : extraNames)
