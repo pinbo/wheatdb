@@ -1,8 +1,11 @@
-## What's new in 0.2.1
-- **Pictures:** lines, plots and trials can have pictures, with a date and a note. *File > Import > Pictures of Plots* adds a whole folder and matches the files to plots by barcode.
-- **Drag files into the app:** drop a database on any tab to open it, or a spreadsheet on Trials & Plots, Germplasm, Locations or Marker Data to import it. Plot pictures can be dropped on Trials & Plots. The import windows and the Pictures window take files too.
+## What's new in 0.2.2
+- **All mistakes at once:** imports of trials and phenotypes check the whole file first and list everything to fix, with row, plot and column. Fix the file and click *Read File Again*. *Check File* does this without importing.
+- **Undo an import:** *File > Undo Last Import* removes what the last import added and brings back the values it replaced. It works for imports made with 0.2.2 or later, but not for pictures.
+- **All traits of a T3 file:** *Import Trial* now suggests new traits for columns the database does not know, and shows which columns are only kept as extra information. *File > Import > Traits from Kept Columns* makes traits from columns you imported earlier.
+- **Many days, one line:** columns of the same trait on many days, such as from drones, are set up together.
+- **T3 dates:** dates such as `2021-October-05` are read. Import the file again to fill in planting and harvest dates that were left blank.
 
-**Before you update:** the first time 0.2.1 opens a database from an older version, it makes a backup in the folder `Backups` beside it and then updates it. WheatDB 0.1.9 and older cannot open the updated database, so update all computers that use it.
+**If you update from 0.1.9 or older:** the first time this version opens your database, it makes a backup in the folder `Backups` beside it and then updates it. WheatDB 0.1.9 and older cannot open the updated database, so update all computers that use it. Databases from 0.2.1 need no update.
 
 **Pictures are kept in a folder beside the database**, such as `master_wheat_pictures`. Keep the two together when you copy or move the database yourself.
 
