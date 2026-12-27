@@ -52,6 +52,7 @@ public:
     // These ask for a file if none is given.
     void importTrial(bool intoSelected, const QString &file = {});
     void importPhenotypes(const QString &file = {});
+    void makeKeptTraits(); // from extra columns of the plots
     void importFieldBookApp(QString path = {});
     void importPictures(const QStringList &paths = {}); // of plots, files or folders
     void showPlot(qint64 trialId, qint64 plotId);

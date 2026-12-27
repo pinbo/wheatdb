@@ -24,7 +24,7 @@ namespace {
 bool isMissing(const QString &s)
 {
     static const QSet<QString> values{
-        u""_s, u"#N/A"_s, u"#N/A N/A"_s, u"#NA"_s, u"-1.#IND"_s, u"-1.#QNAN"_s, u"-NaN"_s,
+        u""_s, u"#N/A"_s, u"#N/A N/A"_s, u"#N/A!"_s, u"#NA"_s, u"-1.#IND"_s, u"-1.#QNAN"_s, u"-NaN"_s,
         u"-nan"_s, u"1.#IND"_s, u"1.#QNAN"_s, u"<NA>"_s, u"N/A"_s, u"NA"_s, u"NULL"_s,
         u"NaN"_s, u"None"_s, u"n/a"_s, u"nan"_s, u"null"_s};
     return values.contains(s);
@@ -522,3 +522,26 @@ QString formatReal(double value)
         s += ".0"_L1;
     return s;
 }
+
+QString ImportProblem::text() const
+{
+    const QString what = column.isEmpty() ? problem : column + u' ' + problem;
+    return row > 0 ? u"Row %1: %2"_s.arg(row).arg(what) : what;
+}
+
+static QString listOfProblems(const QList<ImportProblem> &problems)
+{
+    QStringList lines;
+    for (const ImportProblem &p : problems) {
+        if (p.mustFix)
+            lines << p.text();
+    }
+    if (lines.size() == 1)
+        return lines[0];
+    const qsizetype count = lines.size();
+    if (count > 10)
+        lines = lines.first(10) << u"..."_s;
+    return u"%1 mistakes in the file must be fixed first:\n"_s.arg(count) + lines.join(u'\n');
+}
+
+ImportError::ImportError(const QList<ImportProblem> &problems) : Error(listOfProblems(problems)), m_problems(problems) {}

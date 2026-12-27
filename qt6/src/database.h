@@ -170,6 +170,8 @@ struct NewPicture {
     QString note = {};
 };
 
+class RowReader;
+
 class Database {
 public:
     using Progress = std::function<bool(int, int)>; // done, total; false stops
@@ -200,7 +202,11 @@ public:
         QStringList trials;
     };
     ImportResult importPlots(const Table &table, const QString &source, const TrialInfo &defaults, qint64 intoTrial = 0,
-                             QStringList *warnings = nullptr);
+                             QStringList *warnings = nullptr, const QList<QVariantMap> &newTraits = {});
+    // Everything in such a table that is wrong or worth a look, without importing it. importPlots() does the same
+    // first, and throws an ImportError with the list if something must be fixed.
+    QList<ImportProblem> checkPlots(const Table &table, const TrialInfo &defaults, qint64 intoTrial = 0,
+                                    const QList<QVariantMap> &newTraits = {});
     // Imports a table with the column names of accessionFields(). Lines that are in the database get the
     // values they do not have yet; with overwrite, values in the file replace different ones as well.
     // Blank cells never change anything.
@@ -214,7 +220,7 @@ public:
                                      QStringList *warnings = nullptr);
     AccessionResult compareAccessions(const Table &table); // the same without changing anything
     // Imports trait values (columns named by trait code) into the plots with these barcodes, in any trial.
-    // New traits are added first. Rows with an unknown plot are skipped.
+    // New traits that are in the table are added first. Rows with an unknown plot are skipped.
     struct PhenotypeResult {
         int plots = 0;
         int values = 0;
@@ -223,6 +229,34 @@ public:
     };
     PhenotypeResult importPhenotypes(const Table &table, const QString &source, const QList<QVariantMap> &newTraits,
                                      QStringList *warnings = nullptr);
+    QList<ImportProblem> checkPhenotypes(const Table &table, const QList<QVariantMap> &newTraits); // see checkPlots()
+
+    // The last import can be taken back, also after the program was closed.
+    struct LastImport {
+        QString what; // empty if there is none
+        QString when;
+        QStringList later; // changes made after it
+    };
+    LastImport lastImport();
+    void undoLastImport(); // throws an Error if something later depends on the imported data
+
+    // The extra information kept with plots, by column.
+    struct KeptColumn {
+        QString name;
+        QString example;
+        int values = 0;
+        int numbers = 0; // of the values
+    };
+    QList<KeptColumn> keptColumns();
+    // Makes kept columns the values of traits, given by code. A value stays with the plot as it is if the trait
+    // needs a number and it is not one, or if the plot already has another value for the trait.
+    struct KeptResult {
+        int values = 0;
+        int plots = 0;
+        int stayed = 0;
+    };
+    KeptResult keptToTraits(const QHash<QString, QString> &traitOf, const QList<QVariantMap> &newTraits,
+                            QStringList *warnings = nullptr);
     struct PlotPlace {
         qint64 id = 0;
         QString trial;
@@ -406,6 +440,8 @@ private:
     Rows select(const QString &sql, const QVariantList &values = {});
     void each(const QString &sql, const QVariantList &values, const RowSink &sink);
     void transaction(const std::function<void()> &body); // may be nested
+    // A transaction that records what it changes, for undoLastImport(). It must write to the change log.
+    void importTransaction(const std::function<void()> &body);
     enum class Mode { OpenOrCreate, Existing, New };
     void open(const QString &path, Mode mode);
     void migrate(bool existing);
@@ -415,6 +451,8 @@ private:
     int copyPictures(const QString &database, const Progress &progress, QStringList *written);
     int storeValues(qint64 plotId, const Table &table, qsizetype row, const QList<Trait> &traits, bool firstRow,
                     QStringList *warnings);
+    void checkTraits(const RowReader &row, const Table &table, const QList<Trait> &traits, QList<ImportProblem> &problems);
+    QList<Trait> traitsOf(const Table &table, const QList<QVariantMap> &newTraits); // with those not stored yet
     AccessionResult readAccessions(const Table &table, bool overwrite, bool write, QStringList *warnings);
     QVariant findOrAddLocation(const QString &name, QStringList *warnings);
     QVariant locationId(const QString &code, const QString &name, const QString &environment);

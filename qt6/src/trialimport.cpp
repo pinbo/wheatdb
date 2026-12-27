@@ -5,6 +5,8 @@
 #include <QRegularExpression>
 #include <QSet>
 
+#include <algorithm>
+
 using namespace Qt::StringLiterals;
 
 namespace {
@@ -106,12 +108,58 @@ TraitColumn readTraitColumn(const QString &column)
     const auto match = id.match(column.trimmed());
     if (!match.hasMatch())
         return {column.trimmed(), {}, {}};
-    TraitColumn t{match.captured(1).trimmed(), {}, match.captured(2)};
+    const QString label = match.captured(1).trimmed();
+    const qsizetype bar = label.indexOf(u'|');
+    TraitColumn t{(bar < 0 ? label : label.first(bar)).trimmed(), {}, match.captured(2)};
+    if (bar >= 0)
+        t.series = t.name;
+    // T3 can put a short name first, as in "YLD kg/ha = Grain yield - kg/ha".
+    if (const qsizetype equal = t.name.indexOf(u" = "_s); equal > 0)
+        t.name = t.name.sliced(equal + 3).trimmed();
     if (const qsizetype dash = t.name.lastIndexOf(u" - "_s); dash > 0) {
         t.unit = t.name.sliced(dash + 3).trimmed();
         t.name = t.name.first(dash).trimmed();
+        if (t.unit.compare("standard deviation"_L1, Qt::CaseInsensitive) == 0) {
+            t.name += u", "_s + t.unit; // or it would have the name of the trait itself
+            t.unit.clear();
+        }
     }
+    if (bar >= 0)
+        t.name += u", "_s + label.sliced(bar + 1).replace(u'|', u", "_s).simplified();
     return t;
+}
+
+QList<ColumnLine> columnLines(const QStringList &columns, bool grouped)
+{
+    QList<ColumnLine> lines;
+    QHash<QString, qsizetype> lineOf; // by series
+    for (const QString &column : columns) {
+        const QString series = grouped ? readTraitColumn(column).series : QString();
+        if (!series.isEmpty()) {
+            if (const auto it = lineOf.constFind(series); it != lineOf.cend()) {
+                lines[*it].columns << column;
+                continue;
+            }
+            lineOf.insert(series, lines.size());
+        }
+        lines << ColumnLine{column, {column}};
+    }
+    for (ColumnLine &line : lines) {
+        if (line.columns.size() > 1)
+            line.label = u"%1 (%2 columns)"_s.arg(readTraitColumn(line.columns[0]).series).arg(line.columns.size());
+    }
+    const auto rank = [](const ColumnLine &line) {
+        const TraitColumn t = readTraitColumn(line.columns[0]);
+        return t.ontologyId.isEmpty() ? 2 : t.series.isEmpty() ? 0 : 1;
+    };
+    std::stable_sort(lines.begin(), lines.end(), [&](const ColumnLine &a, const ColumnLine &b) { return rank(a) < rank(b); });
+    return lines;
+}
+
+bool isNoValue(const QString &text)
+{
+    static const QSet<QString> missing{u""_s, u"."_s, u"-"_s, u"na"_s, u"n/a"_s, u"nan"_s, u"null"_s, u"#n/a"_s, u"#n/a!"_s};
+    return missing.contains(text.trimmed().toLower());
 }
 
 QString matchingTrait(const QString &column, const QList<Trait> &traits)
@@ -138,7 +186,7 @@ QString matchingTrait(const QString &column, const QList<Trait> &traits)
 QVariantMap proposedTrait(const QString &column, bool isText, const QStringList &usedCodes)
 {
     const TraitColumn t = readTraitColumn(column);
-    QString base = t.name.toUpper();
+    QString base = t.name.toUpper().replace(u"STANDARD DEVIATION"_s, u"SD"_s);
     static const QRegularExpression other(u"[^\\p{L}\\p{N}]+"_s);
     base.replace(other, u"_"_s);
     if (const QString unit = simplified(t.unit).toUpper(); !unit.isEmpty() && unit.size() <= 6)
@@ -156,6 +204,7 @@ QVariantMap proposedTrait(const QString &column, bool isText, const QStringList 
 
     QString category = u"Agronomic"_s;
     static const QList<std::pair<QString, QRegularExpression>> categories{
+        {u"Imaging"_s, QRegularExpression(u"\\bUAS\\b|\\bUAV\\b|\\bNDVI\\b|\\bNDRE\\b"_s, QRegularExpression::CaseInsensitiveOption)},
         {u"Disease"_s, QRegularExpression(u"rust|blight|mildew|virus|disease|blotch|smut|fhb|don\\b"_s, QRegularExpression::CaseInsensitiveOption)},
         {u"Quality"_s, QRegularExpression(u"protein|gluten|falling|flour|dough|loaf|hardness|moisture"_s, QRegularExpression::CaseInsensitiveOption)},
         {u"Yield Component"_s, QRegularExpression(u"yield|weight|kernel|spike|tiller"_s, QRegularExpression::CaseInsensitiveOption)}};
@@ -258,6 +307,7 @@ Table applyTemplate(const Table &table, const ImportTemplate &t, const QList<Imp
         if (!filled)
             continue;
         result.columns << name;
+        result.fileNames.insert(name, table.columns[column]);
         for (qsizetype r = 0; r < table.rows.size(); ++r)
             result.rows[r] << table.rows[r][column];
     }

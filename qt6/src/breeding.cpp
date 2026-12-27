@@ -1,6 +1,7 @@
 // Editing, lists, trials and analysis. Opening, upgrading and importing are in database.cpp.
 #include "database.h"
 
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QDate>
 #include <QMap>
@@ -608,7 +609,7 @@ int Database::importLocations(const QString &file)
         if (!found.isEmpty())
             columns << Column{found, c.database, c.number};
     }
-    transaction([&] {
+    importTransaction([&] {
         for (qsizetype i = 0; i < table.rows.size(); ++i) {
             const auto fail = [&](const QString &problem) {
                 throw Error(u"Row %1: %2"_s.arg(table.fileRows[i]).arg(problem));
@@ -634,6 +635,7 @@ int Database::importLocations(const QString &file)
                 fail(e.message());
             }
         }
+        log(u"Import"_s, QFileInfo(file).fileName(), u"%1 locations"_s.arg(table.rows.size()));
     });
     return int(table.rows.size());
 }

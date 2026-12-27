@@ -334,7 +334,9 @@ Trials: see below. Marker data: a `.csv`, `.xlsx` or `.xls` with `designation`, 
 1. Choose the file. WheatDB finds the row with the column names and suggests what each column means.
 2. Correct the matches: plot barcode, designation, entry, plot number, rep, block, range (row), pass (column) and
    so on. Trial details can come from columns too, so one file may hold several trials.
-3. For the other columns, choose a trait, *Keep* (shown with the plots, and available for labels) or *Leave out*.
+3. For the other columns, choose a trait, *New trait*, *Keep* or *Leave out*. **Only traits can be used in field maps, charts
+   and analyses.** Kept columns are just shown with the plots and available for labels. For T3 columns with an ID, a new
+   trait is suggested if the database does not have it yet. The line at the bottom says how many columns are only kept.
 4. *Save as Template* remembers all this. Files that have the matched columns then use it automatically. An empty
    template file is enough for this step.
 
@@ -343,8 +345,46 @@ Trials: see below. Marker data: a `.csv`, `.xlsx` or `.xls` with `designation`, 
 - A location is found by its name or abbreviation, and added if it is new.
 - *Import Data into This Trial* adds results to the selected trial. The file then only needs the plot barcode or plot number, and
   the traits. If it holds several trials, only the rows of the selected one are read.
-- Importing again replaces earlier imported values. Blank cells change nothing.
-- If any row has an error, nothing is imported.
+- Importing again replaces earlier imported values. Blank cells change nothing. Blank planting and harvest dates of a trial are
+  filled in; dates it has already stay.
+- Dates can be written like 2021-10-05, 10/5/2021 (month first) or 2021-October-05.
+- If anything must be fixed, nothing is imported, and all mistakes are listed at once (see below).
+
+### Finding and fixing mistakes in a file
+
+*Import Trial*, *Import Data into This Trial* and *Import Phenotypes* check the whole file before anything is stored. The list
+shows the row, plot, column and problem of each entry:
+
+- **Must fix**: the file cannot be imported like this, for example text in a number column, or a missing plot name or rep.
+- **Look at**: this does not stop the import, for example a value outside the valid range of its trait, a date that cannot be
+  read, or a plot that is in the file twice.
+
+Fix them in the file, save it and click *Read File Again*. Your choices for the columns are kept. *Save List* writes the list
+to a CSV file. *Check File* shows the list at any time without importing.
+
+### Undoing an import
+
+*File > Undo Last Import* removes everything that the last import added and brings back the values it replaced. It works for all
+imports of trials, phenotypes, accessions, locations, marker calls and Field Book results, and for traits made from kept
+columns, also after the app was closed. Pictures are not included.
+
+- Only the last import can be undone, and only once.
+- Changes made after the import stay. If they depend on it, such as values typed in for one of its plots, the app says so and
+  changes nothing. Delete them first.
+- A backup is made first.
+
+### Columns with many days, such as from drones
+
+T3 files can have a column for each day, such as `Canopy Height - UAS - m|day 100|COMP:0001136`. The import windows show all
+days of a series on one line, where you choose for all at once: *A trait for each*, *Keep* or *Leave out*. At first they are
+kept, because hundreds of traits would fill all lists. The day is part of the trait's name: *Canopy Height - UAS, day 100*.
+To treat days differently, tick *List each day of a series on its own line*.
+
+### Making traits from kept columns
+
+*File > Import > Traits from Kept Columns* turns columns that were kept with the plots into traits, without importing the file
+again. Measurements with a T3 ID are suggested. The values move from the plots to the traits. A value stays with the
+plot, and is listed, if it is not a number or if the plot already has another value for that trait. A backup is made first.
 
 ## T3 files: trials, accessions, phenotypes
 
@@ -364,7 +404,7 @@ Trials: see below. Marker data: a `.csv`, `.xlsx` or `.xls` with `designation`, 
    the unit is the same, and otherwise a new trait is suggested. Values are never converted. Rows of unknown
    plots are skipped and listed. Importing again replaces earlier imported values.
 
-The use of each column is remembered for the next file. If any row has an error, nothing is imported.
+The use of each column is remembered for the next file. If anything must be fixed, nothing is imported.
 
 ## Labels
 
@@ -394,7 +434,7 @@ cmake --install build --prefix dist
 ```
 
 GitHub builds and tests the app for Macs with Intel and Apple silicon and for Windows after each change
-(`.github/workflows/build.yml`, results in the *Actions* tab of the repository). A tag such as `v0.2.1` also makes a draft of
+(`.github/workflows/build.yml`, results in the *Actions* tab of the repository). A tag such as `v0.2.2` also makes a draft of
 a release with the files. These builds use the Qt of qt.io, which has its own SQLite: there, *Stop* only ends an SQL command
 once it gives rows.
 

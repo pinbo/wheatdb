@@ -1,9 +1,11 @@
 #include "columnimport.h"
 
 #include "dialogs.h"
+#include "problemsdialog.h"
 #include "settings.h"
 #include "widgets.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -29,6 +31,7 @@ const QString useKeep = u"keep"_s;
 const QString useIgnore = u"ignore"_s;
 const QString useNew = u"new"_s;
 const QString askNew = u"ask"_s; // opens the form for a new trait
+const QString useMixed = u"mixed"_s; // the days of a series have different uses
 const QString fieldPrefix = u"field:"_s;
 const QString traitPrefix = u"trait:"_s;
 
@@ -37,38 +40,39 @@ QString choicesGroup(ColumnImportDialog::Kind kind)
     return kind == ColumnImportDialog::Accessions ? u"accessionColumns"_s : u"phenotypeColumns"_s;
 }
 
-QString traitTitle(const QString &name, const QString &unit, const QString &code)
-{
-    return unit.isEmpty() ? u"%1 (%2)"_s.arg(name, code) : u"%1, %2 (%3)"_s.arg(name, unit, code);
-}
-
 } // namespace
 
 ColumnImportDialog::ColumnImportDialog(Database &db, Kind kind, QWidget *parent)
     : QDialog(parent), m_db(db), m_kind(kind)
 {
-    setWindowTitle(kind == Accessions ? u"Import Accession Information"_s : u"Import Phenotypes"_s);
+    setWindowTitle(kind == Accessions   ? u"Import Accession Information"_s
+                   : kind == Phenotypes ? u"Import Phenotypes"_s : u"Make Traits from Kept Columns"_s);
     resize(900, 620);
     if (kind == Accessions) {
         m_fields = accessionFields();
-    } else {
+    } else if (kind == Phenotypes) {
         for (const ImportField &field : importFields()) {
             if (field.key == "plot_barcode"_L1)
                 m_fields << field;
         }
         m_fields[0].label = u"Plot name (barcode)"_s;
     }
-    m_mainField = m_fields[0].key;
+    if (!m_fields.isEmpty())
+        m_mainField = m_fields[0].key;
     attempt(this, u"Database Error"_s, [this] {
-        if (m_kind == Phenotypes) {
+        if (m_kind != Accessions)
             m_traits = m_db.traits();
+        if (m_kind == Phenotypes)
             m_places = m_db.plotPlaces();
-        }
+        m_newTraits.setKnown(m_traits);
     });
 
     auto *intro = new QLabel(kind == Accessions
         ? u"Reads details of lines, such as a T3 accession file. If lines are already in the database, "
           u"you are asked whether to merge or overwrite."_s
+        : kind == Kept
+        ? u"These columns were kept with the plots when trials were imported. Only traits can be used in field maps, "
+          u"charts and analyses. Choose which columns become traits. Their values move to the traits."_s
         : u"Reads trait values, such as a T3 phenotype file, and adds them to the plots with the same names. "
           u"One file can hold plots of several trials."_s);
     intro->setWordWrap(true);
@@ -86,7 +90,10 @@ ColumnImportDialog::ColumnImportDialog(Database &db, Kind kind, QWidget *parent)
     m_headerRow->setRange(1, 1000);
     m_headerRow->setToolTip(u"Rows above this one are skipped, such as a title."_s);
     connect(m_headerRow, &QSpinBox::valueChanged, this, &ColumnImportDialog::load);
-    auto *fileRow = new QHBoxLayout;
+    auto *fileBox = new QWidget;
+    fileBox->setVisible(kind != Kept);
+    auto *fileRow = new QHBoxLayout(fileBox);
+    fileRow->setContentsMargins(0, 0, 0, 0);
     fileRow->addWidget(new QLabel(u"File:"_s));
     fileRow->addWidget(m_file, 1);
     fileRow->addWidget(browse);
@@ -96,28 +103,55 @@ ColumnImportDialog::ColumnImportDialog(Database &db, Kind kind, QWidget *parent)
     fileRow->addWidget(m_headerRow);
 
     m_columns = new QTableWidget(0, 3);
-    m_columns->setHorizontalHeaderLabels({u"Column in the file"_s, u"Example"_s, u"Use as"_s});
+    m_columns->setHorizontalHeaderLabels({kind == Kept ? u"Column"_s : u"Column in the file"_s, u"Example"_s, u"Use as"_s});
     m_columns->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_columns->setSelectionMode(QAbstractItemView::NoSelection);
     m_columns->verticalHeader()->hide();
     m_columns->verticalHeader()->setDefaultSectionSize(30);
     m_columns->setColumnWidth(0, 330);
-    m_columns->setColumnWidth(1, 150);
+    m_columns->setColumnWidth(1, kind == Kept ? 200 : 150);
     m_columns->horizontalHeader()->setStretchLastSection(true);
+
+    m_everyDay = new QCheckBox(u"List each day of a series on its own line"_s);
+    m_everyDay->hide();
+    connect(m_everyDay, &QCheckBox::toggled, this, &ColumnImportDialog::showColumns);
 
     m_status = new QLabel;
     m_status->setWordWrap(true);
     m_buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    m_buttons->button(QDialogButtonBox::Ok)->setText(u"Import"_s);
+    m_buttons->button(QDialogButtonBox::Ok)->setText(kind == Kept ? u"Make Traits"_s : u"Import"_s);
+    m_check = m_buttons->addButton(u"Check File"_s, QDialogButtonBox::ActionRole);
+    m_check->setAutoDefault(false);
+    m_check->setVisible(kind == Phenotypes);
+    m_check->setToolTip(u"Lists everything to fix or to look at, without importing"_s);
+    connect(m_check, &QPushButton::clicked, this, [this] { check(true); });
     connect(m_buttons, &QDialogButtonBox::accepted, this, &ColumnImportDialog::accept);
     connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(intro);
-    layout->addLayout(fileRow);
+    layout->addWidget(fileBox);
     layout->addWidget(m_columns, 1);
+    layout->addWidget(m_everyDay);
     layout->addWidget(m_status);
     layout->addWidget(m_buttons);
+    if (kind == Kept) {
+        attempt(this, u"Database Error"_s, [this] {
+            QList<QVariant> examples;
+            for (const auto &column : m_db.keptColumns()) {
+                if (column.values == 0)
+                    continue;
+                m_kept.insert(column.name, column);
+                m_table.columns << column.name;
+                examples << u"%1  (%2 values)"_s.arg(column.example).arg(column.values);
+            }
+            m_table.rows << examples;
+            m_table.fileRows << 1;
+        });
+        suggestUses();
+        showColumns();
+        return;
+    }
     updateStatus();
     acceptFiles(this, kind == Accessions ? u"Drop the accession file here"_s : u"Drop the phenotype file here"_s, oneSpreadsheet(),
                 [this](const QStringList &files) { openFile(files.constFirst()); });
@@ -166,13 +200,38 @@ bool ColumnImportDialog::load()
     return ok;
 }
 
+bool ColumnImportDialog::check(bool always)
+{
+    return checkImport(this, QFileInfo(m_file->text()).fileName(), always, [this] { return m_db.checkPhenotypes(table(), newTraits()); }, [this] {
+        const QHash<QString, QString> before = m_uses;
+        Table table;
+        if (!attempt(this, u"File Error"_s, [&] { table = readTable(m_file->text(), m_sheet->currentText(), m_headerRow->value()); }))
+            return false;
+        m_table = table;
+        m_uses.clear();
+        m_newTraits.clearProposals();
+        suggestUses();
+        for (const QString &column : std::as_const(m_table.columns)) {
+            if (!before.contains(column))
+                continue;
+            if (before[column] == useNew)
+                m_newTraits.propose(column, isText(column));
+            m_uses.insert(column, before[column]);
+        }
+        showColumns();
+        return m_buttons->button(QDialogButtonBox::Ok)->isEnabled();
+    });
+}
+
 // From the choices made last time, or else from the column names.
 void ColumnImportDialog::suggestUses()
 {
-    const QJsonObject remembered = savedChoices(choicesGroup(m_kind));
+    const QJsonObject remembered = m_kind == Kept ? QJsonObject() : savedChoices(choicesGroup(m_kind));
     const ImportTemplate guess = suggestTemplate(m_table.columns, m_traits, m_fields);
     QSet<QString> taken;
     const auto assign = [&](const QString &column, const QString &use) {
+        if (m_kind == Kept && use.startsWith(traitPrefix) && isText(column))
+            return; // texts that stayed when the numbers became trait values
         if (use.startsWith(fieldPrefix) || use.startsWith(traitPrefix)) {
             if (taken.contains(use))
                 return;
@@ -204,70 +263,82 @@ void ColumnImportDialog::suggestUses()
             assign(column, traitPrefix + code);
         if (m_uses.contains(column))
             continue;
-        if (m_kind == Phenotypes && !readTraitColumn(column).ontologyId.isEmpty()) {
-            m_newTraits.insert(column, proposal(column));
-            m_uses.insert(column, useNew);
+        const TraitColumn read = readTraitColumn(column);
+        if (m_kind == Accessions || read.ontologyId.isEmpty()) {
+            m_uses.insert(column, m_kind == Phenotypes ? useIgnore : useKeep);
+        } else if (!read.series.isEmpty()) {
+            m_uses.insert(column, useKeep); // there can be hundreds, which would fill all lists of traits
+        } else if (m_kind == Kept && isText(column)) {
+            m_uses.insert(column, useKeep);
         } else {
-            m_uses.insert(column, m_kind == Accessions ? useKeep : useIgnore);
+            m_newTraits.propose(column, isText(column));
+            m_uses.insert(column, useNew);
         }
     }
 }
 
-QVariantMap ColumnImportDialog::proposal(const QString &column) const
+bool ColumnImportDialog::isText(const QString &column) const
 {
-    bool isText = false, any = false;
-    for (qsizetype r = 0; r < m_table.rows.size() && !isText; ++r) {
-        const QString text = cellText(m_table.at(r, column)).trimmed();
-        if (text.isEmpty() || text == "."_L1 || text == "-"_L1)
-            continue;
-        any = true;
-        bool number = false;
-        text.toDouble(&number);
-        isText = !number;
+    if (m_kind == Kept) { // a few texts among numbers can stay with the plots
+        const Database::KeptColumn kept = m_kept.value(column);
+        return kept.numbers * 2 < kept.values;
     }
-    QStringList codes;
-    for (const Trait &t : m_traits)
-        codes << t.code;
-    for (const QVariantMap &t : m_newTraits)
-        codes << t[u"trait_code"_s].toString();
-    return proposedTrait(column, any && isText, codes);
+    return mostlyText(m_table, column);
 }
 
 void ColumnImportDialog::showColumns()
 {
-    m_columns->setRowCount(int(m_table.columns.size()));
+    m_everyDay->setVisible(m_everyDay->isChecked() || columnLines(m_table.columns, true).size() < m_table.columns.size());
+    const QList<ColumnLine> lines = columnLines(m_table.columns, !m_everyDay->isChecked());
+    m_columns->setRowCount(0);
+    m_columns->setRowCount(int(lines.size()));
     for (int line = 0; line < m_columns->rowCount(); ++line) {
-        const QString column = m_table.columns[line];
+        const QStringList &columns = lines[line].columns;
+        const qsizetype first = m_table.columns.indexOf(columns[0]);
         QString example;
         for (qsizetype r = 0; r < m_table.rows.size() && example.isEmpty(); ++r)
-            example = cellText(m_table.rows[r][line]);
-        auto *name = new QTableWidgetItem(column);
-        name->setToolTip(column);
+            example = cellText(m_table.rows[r][first]);
+        auto *name = new QTableWidgetItem(lines[line].label);
+        name->setToolTip(columns.size() == 1 ? columns[0] : columns[0] + u"\n...\n"_s + columns.last());
         m_columns->setItem(line, 0, name);
         m_columns->setItem(line, 1, new QTableWidgetItem(example.isEmpty() ? u"(no values)"_s : example));
         auto *use = new QComboBox;
         use->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        fillUses(use, column);
-        connect(use, &QComboBox::activated, this, [this, use, column] { chooseUse(use, column); });
+        fillUses(use, columns);
+        connect(use, &QComboBox::activated, this, [this, use, columns] { chooseUse(use, columns); });
         m_columns->setCellWidget(line, 2, use);
     }
     updateStatus();
 }
 
-void ColumnImportDialog::fillUses(QComboBox *combo, const QString &column)
+void ColumnImportDialog::fillUses(QComboBox *combo, const QStringList &columns)
 {
     combo->clear();
-    combo->addItem(u"Leave out"_s, useIgnore);
-    combo->addItem(m_kind == Accessions ? u"Keep as extra information"_s : u"Keep with the plots (not a trait)"_s, useKeep);
+    if (m_kind != Kept)
+        combo->addItem(u"Leave out"_s, useIgnore);
+    combo->addItem(m_kind == Kept         ? u"Leave as it is (not a trait)"_s
+                   : m_kind == Accessions ? u"Keep as extra information"_s : u"Keep with the plots (not a trait)"_s, useKeep);
     combo->insertSeparator(combo->count());
+    const QString &column = columns[0];
+    if (columns.size() > 1) {
+        const auto kindOf = [this](const QString &c) {
+            const QString use = m_uses.value(c);
+            return use.startsWith(traitPrefix) ? useNew : use;
+        };
+        combo->addItem(u"A trait for each of the %1 columns"_s.arg(columns.size()), useNew);
+        const bool same = std::all_of(columns.cbegin(), columns.cend(), [&](const QString &c) { return kindOf(c) == kindOf(column); });
+        if (!same)
+            combo->addItem(u"Different uses, see each line"_s, useMixed);
+        combo->setCurrentIndex(combo->findData(same ? kindOf(column) : useMixed));
+        return;
+    }
     for (const ImportField &field : std::as_const(m_fields))
         combo->addItem(field.label, fieldPrefix + field.key);
-    if (m_kind == Phenotypes) {
-        combo->insertSeparator(combo->count());
-        const auto created = m_newTraits.constFind(column);
-        if (created != m_newTraits.cend()) {
-            combo->addItem(u"New trait: "_s + traitTitle((*created)[u"trait_name"_s].toString(), (*created)[u"unit"_s].toString(),
-                                                         (*created)[u"trait_code"_s].toString()), useNew);
+    if (m_kind != Accessions) {
+        if (!m_fields.isEmpty())
+            combo->insertSeparator(combo->count());
+        if (m_newTraits.contains(column)) {
+            combo->addItem(m_newTraits.title(column), useNew);
             combo->addItem(u"Change the new trait..."_s, askNew);
         } else {
             combo->addItem(u"New trait..."_s, askNew);
@@ -279,58 +350,74 @@ void ColumnImportDialog::fillUses(QComboBox *combo, const QString &column)
     combo->setCurrentIndex(std::max(0, combo->findData(m_uses.value(column))));
 }
 
-void ColumnImportDialog::chooseUse(QComboBox *combo, const QString &column)
+void ColumnImportDialog::makeTraits(const QStringList &columns)
 {
-    const QString use = combo->currentData().toString();
-    if (use != askNew)
-        m_uses.insert(column, use);
-    else if (editNewTrait(column))
-        m_uses.insert(column, useNew);
-    if (use == askNew)
-        fillUses(combo, column);
-    updateStatus();
+    QSet<QString> taken; // by the other columns
+    for (auto it = m_uses.cbegin(); it != m_uses.cend(); ++it) {
+        if (!columns.contains(it.key()))
+            taken << it.value();
+    }
+    for (const QString &column : columns) {
+        const QString code = matchingTrait(column, m_traits);
+        if (!code.isEmpty() && !taken.contains(traitPrefix + code)) {
+            taken << traitPrefix + code;
+            m_uses.insert(column, traitPrefix + code);
+        } else {
+            m_newTraits.propose(column, isText(column));
+            m_uses.insert(column, useNew);
+        }
+    }
 }
 
-bool ColumnImportDialog::editNewTrait(const QString &column)
+void ColumnImportDialog::chooseUse(QComboBox *combo, const QStringList &columns)
 {
-    FormDialog dialog(u"New Trait"_s, traitFields(m_newTraits.value(column, proposal(column))), this,
-                      u"The trait is added to the database when you click Import."_s);
-    while (dialog.exec() == QDialog::Accepted) {
-        const QString code = dialog.values()[u"trait_code"_s].toString();
-        bool used = std::any_of(m_traits.cbegin(), m_traits.cend(), [&](const Trait &t) { return t.code == code; });
-        for (auto it = m_newTraits.cbegin(); it != m_newTraits.cend(); ++it)
-            used = used || (it.key() != column && it.value()[u"trait_code"_s] == code);
-        if (!used) {
-            m_newTraits.insert(column, dialog.values());
-            return true;
-        }
-        QMessageBox::warning(this, u"New Trait"_s, u"There is already a trait with the code %1."_s.arg(code));
-    }
-    return false;
+    const QString use = combo->currentData().toString();
+    if (use == useMixed)
+        return;
+    if (columns.size() > 1 && use == useNew)
+        makeTraits(columns);
+    else if (use != askNew) {
+        for (const QString &column : columns)
+            m_uses.insert(column, use);
+    } else if (m_newTraits.edit(columns[0], isText(columns[0]), this))
+        m_uses.insert(columns[0], useNew);
+    if (use == askNew || columns.size() > 1)
+        fillUses(combo, columns);
+    updateStatus();
 }
 
 QList<QVariantMap> ColumnImportDialog::newTraits() const
 {
-    QList<QVariantMap> traits;
+    QStringList columns;
     for (const QString &column : m_table.columns) {
         if (m_uses.value(column) == useNew)
-            traits << m_newTraits[column];
+            columns << column;
     }
-    return traits;
+    return m_newTraits.of(columns);
+}
+
+QHash<QString, QString> ColumnImportDialog::traitCodes() const
+{
+    QHash<QString, QString> codes;
+    for (const QString &column : m_table.columns) {
+        const QString use = m_uses.value(column);
+        if (use == useNew)
+            codes.insert(column, m_newTraits.code(column));
+        else if (use.startsWith(traitPrefix))
+            codes.insert(column, use.mid(traitPrefix.size()));
+    }
+    return codes;
 }
 
 Table ColumnImportDialog::table() const
 {
     ImportTemplate t;
+    t.others = traitCodes();
     for (const QString &column : m_table.columns) {
         const QString use = m_uses.value(column);
         if (use.startsWith(fieldPrefix))
             t.columns.insert(use.mid(fieldPrefix.size()), column);
-        else if (use.startsWith(traitPrefix))
-            t.others.insert(column, use.mid(traitPrefix.size()));
-        else if (use == useNew)
-            t.others.insert(column, m_newTraits[column][u"trait_code"_s].toString());
-        else
+        else if (!t.others.contains(column))
             t.others.insert(column, use == useKeep ? ImportTemplate::Keep : ImportTemplate::Ignore);
     }
     return applyTemplate(m_table, t, m_fields);
@@ -345,7 +432,7 @@ void ColumnImportDialog::updateStatus()
         const QString use = m_uses.value(column);
         traitColumns += use == useNew || use.startsWith(traitPrefix);
         kept += use == useKeep;
-        if (use == fieldPrefix + m_mainField)
+        if (!m_mainField.isEmpty() && use == fieldPrefix + m_mainField)
             mainColumn = column;
         if (use == useNew || use == useKeep || use == useIgnore)
             continue;
@@ -354,8 +441,12 @@ void ColumnImportDialog::updateStatus()
         columnOf.insert(use, column);
     }
     if (m_table.columns.isEmpty())
-        problem = u"Choose a file to begin."_s;
-    else if (problem.isEmpty() && mainColumn.isEmpty())
+        problem = m_kind == Kept ? u"No extra columns are kept with the plots of this database."_s : u"Choose a file to begin."_s;
+    else if (m_kind == Kept && problem.isEmpty() && traitColumns == 0)
+        problem = u"Choose a trait for at least one column."_s;
+    else if (m_kind == Kept && problem.isEmpty())
+        summary = u"%1 columns become traits. %2 stay as they are."_s.arg(traitColumns).arg(kept);
+    else if (problem.isEmpty() && m_kind != Kept && mainColumn.isEmpty())
         problem = m_kind == Accessions ? u"Choose which column holds the accession names."_s
                                        : u"Choose which column holds the plot names."_s;
     else if (problem.isEmpty() && m_table.rows.isEmpty())
@@ -371,7 +462,7 @@ void ColumnImportDialog::updateStatus()
         } catch (const Error &e) {
             problem = e.message();
         }
-    } else if (problem.isEmpty()) {
+    } else if (problem.isEmpty() && m_kind == Phenotypes) {
         QSet<QString> trials;
         QStringList unknown;
         qsizetype found = 0;
@@ -389,6 +480,8 @@ void ColumnImportDialog::updateStatus()
                           .arg(unknown.value(0));
         } else {
             summary = u"%1 plots found in %2 trial(s), %3 trait column(s)."_s.arg(found).arg(trials.size()).arg(traitColumns);
+            if (kept > 0)
+                summary += u" %1 columns are kept with the plots, but maps, charts and analyses cannot use them."_s.arg(kept);
             if (!unknown.isEmpty())
                 summary += u" %1 rows will be skipped, because their plots are not in the database (such as %2)."_s
                                .arg(unknown.size()).arg(unknown[0]);
@@ -397,6 +490,7 @@ void ColumnImportDialog::updateStatus()
     m_status->setTextFormat(Qt::PlainText);
     m_status->setText(problem.isEmpty() ? summary : problem);
     m_buttons->button(QDialogButtonBox::Ok)->setEnabled(problem.isEmpty());
+    m_check->setEnabled(problem.isEmpty());
 }
 
 void ColumnImportDialog::rememberUses()
@@ -404,16 +498,19 @@ void ColumnImportDialog::rememberUses()
     QJsonObject remembered = savedChoices(choicesGroup(m_kind));
     for (const QString &column : std::as_const(m_table.columns)) {
         const QString use = m_uses.value(column);
-        remembered.insert(column, use == useNew ? traitPrefix + m_newTraits[column][u"trait_code"_s].toString() : use);
+        remembered.insert(column, use == useNew ? traitPrefix + m_newTraits.code(column) : use);
     }
     saveChoices(choicesGroup(m_kind), remembered);
 }
 
 void ColumnImportDialog::accept()
 {
-    if (!(m_kind == Accessions ? importAccessions() : importPhenotypes()))
+    if (m_kind == Phenotypes && !check(false))
         return;
-    rememberUses();
+    if (!(m_kind == Accessions ? importAccessions() : m_kind == Phenotypes ? importPhenotypes() : importKept()))
+        return;
+    if (m_kind != Kept)
+        rememberUses();
     QDialog::accept();
 }
 
@@ -475,5 +572,23 @@ bool ColumnImportDialog::importPhenotypes()
         text += u" Skipped %1 rows whose plots are not in the database."_s.arg(result.skipped);
     attempt(this, u"Data Checks"_s, [&] { text += m_db.issueHint(result.trials); });
     showResult(this, u"Import Complete"_s, text, warnings);
+    return true;
+}
+
+bool ColumnImportDialog::importKept()
+{
+    Database::KeptResult result;
+    QString copy;
+    QStringList warnings;
+    if (!attempt(this, u"Make Traits"_s, [&] {
+            copy = m_db.backup();
+            result = m_db.keptToTraits(traitCodes(), newTraits(), &warnings);
+        }))
+        return false;
+    QString text = u"%1 values of %2 plots are now trait values."_s.arg(result.values).arg(result.plots);
+    if (result.stayed > 0)
+        text += result.stayed == 1 ? u" One value stays with its plot as it was (see the list)."_s
+                                   : u" %1 values stay with the plots as they were (see the list)."_s.arg(result.stayed);
+    showResult(this, u"Traits Made"_s, text + u"\n\nThe database as it was before: "_s + QFileInfo(copy).fileName() + u" in the folder Backups"_s, warnings);
     return true;
 }

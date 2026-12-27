@@ -14,6 +14,7 @@
 #include "trialpages.h"
 #include "widgets.h"
 
+#include <QMessageBox>
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -112,10 +113,15 @@ void MainWindow::createMenus()
         m_tabs->setCurrentWidget(m_trials);
         m_trials->importFieldBookApp();
     });
+    import->addAction(u"Traits from Kept Columns..."_s, this, [this] {
+        m_tabs->setCurrentWidget(m_trials);
+        m_trials->makeKeptTraits();
+    });
     import->addAction(u"Pictures of Plots..."_s, this, [this] {
         m_tabs->setCurrentWidget(m_trials);
         m_trials->importPictures();
     });
+    file->addAction(u"Undo Last Import..."_s, this, &MainWindow::undoImport);
     file->addSeparator();
     file->addAction(u"Save As..."_s, QKeySequence::SaveAs, this, &MainWindow::saveAs);
     file->addAction(u"Back Up Now"_s, this, &MainWindow::backup);
@@ -350,6 +356,43 @@ void MainWindow::saveAs()
                    u"You are now working in:\n%1\n\nThe earlier file stays as it was:\n%2"_s.arg(m_db.path(), old)
                        + (missing ? u"\n\n%1 pictures could not be copied, because their files are missing."_s.arg(missing) : QString()));
     }
+}
+
+void MainWindow::undoImport()
+{
+    Database::LastImport last;
+    if (!attempt(this, u"Undo Last Import"_s, [&] { last = m_db.lastImport(); }))
+        return;
+    if (last.what.isEmpty()) {
+        showResult(this, u"Undo Last Import"_s, u"There is no import to undo. Only the last import can be undone, and only if it was "
+                                                u"made with version 0.2.2 or later."_s);
+        return;
+    }
+    QMessageBox box(QMessageBox::Question, u"Undo Last Import"_s,
+                    u"Undo this import?\n\n%1\n%2"_s.arg(last.when, last.what), QMessageBox::Cancel, this);
+    QString text = u"Everything it added is removed, and values it replaced come back. A backup is made first."_s;
+    if (!last.later.isEmpty()) {
+        text += u"\n\nThe database was changed %1 times after this import (see Show Details). These changes stay, except where they "
+                u"concern values that the import added or replaced."_s.arg(last.later.size());
+        box.setDetailedText(last.later.join(u'\n'));
+    }
+    box.setInformativeText(text);
+    QPushButton *undo = box.addButton(u"Undo Import"_s, QMessageBox::AcceptRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    if (box.clickedButton() != undo)
+        return;
+    QString copy;
+    if (!attempt(this, u"Undo Last Import"_s, [&] {
+            copy = m_db.backup();
+            m_db.undoLastImport();
+        }))
+        return;
+    for (int i = 0; i < m_tabs->count(); ++i)
+        m_stale.insert(static_cast<Page *>(m_tabs->widget(i)));
+    refreshCurrent();
+    showResult(this, u"Import Undone"_s, u"The database is as it was before the import.%1\n\nThe backup with the import is %2 in the folder Backups."_s
+                                             .arg(last.later.isEmpty() ? QString() : u" Later changes were kept."_s, QFileInfo(copy).fileName()));
 }
 
 void MainWindow::backup()

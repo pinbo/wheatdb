@@ -1,7 +1,9 @@
 #include "database.h"
 
+#include "rowreader.h"
 #include "trialimport.h"
 
+#include <QCollator>
 #include <QDate>
 #include <QDir>
 #include <QElapsedTimer>
@@ -59,83 +61,13 @@ void writeFile(const QString &path, const QByteArray &data)
         throw Error(u"Cannot write %1: %2"_s.arg(path, file.errorString()));
 }
 
-// Reads typed values from one row and names the row and column when they are wrong.
-class RowReader {
-public:
-    RowReader(const Table &table, qsizetype row) : m_table(table), m_row(row) {}
-
-    QVariant value(const QString &column) const { return m_table.at(m_row, column); }
-
-    QString requiredText(const QString &column) const
-    {
-        const QString s = optionalText(column);
-        if (s.isEmpty())
-            fail(column, u"is empty"_s);
-        return s;
-    }
-
-    QString optionalText(const QString &column) const { return cellText(value(column)).trimmed(); }
-
-    double real(const QString &column) const
-    {
-        const QVariant v = value(column);
-        bool ok = false;
-        const double d = v.typeId() == QMetaType::QString ? v.toString().trimmed().toDouble(&ok)
-                                                          : v.toDouble(&ok);
-        if (!ok || !std::isfinite(d))
-            fail(column, u"is not a number: \"%1\""_s.arg(cellText(v)));
-        return d;
-    }
-
-    qint64 integer(const QString &column) const
-    {
-        const QVariant v = value(column);
-        if (!v.isValid())
-            fail(column, u"is empty"_s);
-        const QString s = cellText(v).trimmed();
-        if (s.compare("true"_L1, Qt::CaseInsensitive) == 0)
-            return 1;
-        if (s.compare("false"_L1, Qt::CaseInsensitive) == 0)
-            return 0;
-        return qint64(real(column));
-    }
-
-    QVariant optionalInteger(const QString &column, const QVariant &fallback = {}) const
-    {
-        return value(column).isValid() ? QVariant(integer(column)) : fallback;
-    }
-
-    // Yes or no, in the ways people write it.
-    bool flag(const QString &column) const
-    {
-        const QString s = optionalText(column).toLower();
-        static const QStringList yes{u"1"_s, u"true"_s, u"yes"_s, u"y"_s, u"x"_s, u"check"_s, u"control"_s, u"1.0"_s};
-        static const QStringList no{u""_s, u"0"_s, u"false"_s, u"no"_s, u"n"_s, u"entry"_s, u"test"_s, u"0.0"_s};
-        if (!yes.contains(s) && !no.contains(s))
-            fail(column, u"must be 1 or 0, or yes or no: \"%1\""_s.arg(s));
-        return yes.contains(s);
-    }
-
-private:
-    [[noreturn]] void fail(const QString &column, const QString &problem) const
-    {
-        throw Error(u"Row %1: %2 %3"_s.arg(m_table.fileRows[m_row]).arg(column, problem));
-    }
-
-    const Table &m_table;
-    qsizetype m_row;
-};
-
 // Dates come as text in several forms.
 QVariant dateText(const QString &s, const QString &column, int fileRow, QStringList *warnings)
 {
     if (s.isEmpty())
         return {};
-    const QString day = s.section(u' ', 0, 0);
-    for (const QString &format : {u"yyyy-M-d"_s, u"yyyy/M/d"_s, u"M/d/yyyy"_s, u"yyyyMMdd"_s}) {
-        if (const QDate date = QDate::fromString(day, format); date.isValid())
-            return date.toString(Qt::ISODate);
-    }
+    if (const QDate date = readDate(s); date.isValid())
+        return date.toString(Qt::ISODate);
     if (warnings)
         *warnings << u"Row %1: %2 \"%3\" is not a date and was left out"_s.arg(fileRow).arg(column, s);
     return {};
@@ -502,11 +434,15 @@ QVariant Database::findOrAddLocation(const QString &name, QStringList *warnings)
 }
 
 Database::ImportResult Database::importPlots(const Table &table, const QString &source, const TrialInfo &defaults,
-                                             qint64 intoTrial, QStringList *warnings)
+                                             qint64 intoTrial, QStringList *warnings, const QList<QVariantMap> &newTraits)
 {
     const auto has = [&](const QString &column) { return table.columns.contains(column); };
     if (!has(u"plot_barcode"_s) && !has(u"plot_number"_s))
         throw Error(u"Match a column to the plot barcode or to the plot number."_s);
+
+    if (const auto problems = checkPlots(table, defaults, intoTrial, newTraits);
+        std::any_of(problems.cbegin(), problems.cend(), [](const ImportProblem &p) { return p.mustFix; }))
+        throw ImportError(problems);
 
     struct Target {
         qint64 id = 0;
@@ -518,7 +454,11 @@ Database::ImportResult Database::importPlots(const Table &table, const QString &
     QHash<QString, Target> targets;
     ImportResult result;
 
-    transaction([&] {
+    importTransaction([&] {
+        for (const QVariantMap &trait : newTraits) {
+            if (has(trait[u"trait_code"_s].toString()))
+                save(u"traits"_s, 0, trait);
+        }
         QHash<QString, Trait> known;
         for (const Trait &t : traits())
             known.insert(t.code, t);
@@ -555,6 +495,10 @@ Database::ImportResult Database::importPlots(const Table &table, const QString &
                 if (t.id) {
                     if (!name.isEmpty())
                         run(u"UPDATE trials SET trial_name = ? WHERE trial_id = ?"_s, {name, t.id});
+                    for (const QString &column : {u"planting_date"_s, u"harvest_date"_s}) { // only if it has none
+                        if (const QVariant date = dateText(row.optionalText(column), column, fileRow, warnings); date.isValid())
+                            run(u"UPDATE trials SET %1 = ? WHERE trial_id = ? AND COALESCE(%1, '') = ''"_s.arg(column), {date, t.id});
+                    }
                     if (has(u"trial_code"_s) && warnings)
                         *warnings << u"Trial %1 was already in the database: its plots were updated or added to."_s.arg(code);
                 } else {
@@ -698,12 +642,11 @@ Database::ImportResult Database::importPlots(const Table &table, const QString &
 int Database::storeValues(qint64 plotId, const Table &table, qsizetype index, const QList<Trait> &traits,
                           bool firstRow, QStringList *warnings)
 {
-    static const QStringList missing{u""_s, u"."_s, u"-"_s, u"na"_s, u"n/a"_s, u"nan"_s, u"null"_s};
     const RowReader row(table, index);
     int stored = 0;
     for (const Trait &trait : traits) {
         const QVariant value = row.value(trait.code);
-        if (!value.isValid() || missing.contains(row.optionalText(trait.code).toLower()))
+        if (!value.isValid() || isNoValue(row.optionalText(trait.code)))
             continue;
         // A new import replaces earlier imported values. Blank cells and values
         // from other observers are left alone.
@@ -746,10 +689,15 @@ Database::PhenotypeResult Database::importPhenotypes(const Table &table, const Q
 {
     if (!table.columns.contains(u"plot_barcode"_s))
         throw Error(u"Choose the column with the plot names."_s);
+    if (const auto problems = checkPhenotypes(table, newTraits);
+        std::any_of(problems.cbegin(), problems.cend(), [](const ImportProblem &p) { return p.mustFix; }))
+        throw ImportError(problems);
     PhenotypeResult result;
-    transaction([&] {
-        for (const QVariantMap &trait : newTraits)
-            save(u"traits"_s, 0, trait);
+    importTransaction([&] {
+        for (const QVariantMap &trait : newTraits) {
+            if (table.columns.contains(trait[u"trait_code"_s].toString()))
+                save(u"traits"_s, 0, trait);
+        }
         QList<Trait> inFile;
         for (const Trait &t : traits()) {
             if (table.columns.contains(t.code))
@@ -790,6 +738,115 @@ Database::PhenotypeResult Database::importPhenotypes(const Table &table, const Q
     return result;
 }
 
+QList<Database::KeptColumn> Database::keptColumns()
+{
+    QHash<QString, KeptColumn> found;
+    each(u"SELECT extra_data FROM plots WHERE extra_data IS NOT NULL"_s, {}, [&](const QVariantList &r) {
+        const QJsonObject kept = QJsonDocument::fromJson(r[0].toString().toUtf8()).object();
+        for (auto it = kept.begin(); it != kept.end(); ++it) {
+            const QString value = cellText(it.value().toVariant()).trimmed();
+            KeptColumn &column = found[it.key()];
+            if (isNoValue(value))
+                continue;
+            if (column.values++ == 0)
+                column.example = value;
+            bool number = false;
+            const double d = value.toDouble(&number);
+            column.numbers += number && std::isfinite(d);
+        }
+    });
+    QList<KeptColumn> columns;
+    for (auto it = found.begin(); it != found.end(); ++it) {
+        it->name = it.key();
+        columns << *it;
+    }
+    QCollator order;
+    order.setNumericMode(true); // day 9 before day 10
+    std::sort(columns.begin(), columns.end(), [&](const auto &a, const auto &b) { return order.compare(a.name, b.name) < 0; });
+    return columns;
+}
+
+Database::KeptResult Database::keptToTraits(const QHash<QString, QString> &traitOf, const QList<QVariantMap> &newTraits,
+                                            QStringList *warnings)
+{
+    KeptResult result;
+    importTransaction([&] {
+        for (const QVariantMap &trait : newTraits)
+            save(u"traits"_s, 0, trait);
+        QHash<QString, Trait> byCode;
+        for (const Trait &t : traits())
+            byCode.insert(t.code, t);
+        QSet<QString> used;
+        for (const QString &code : traitOf) {
+            if (!byCode.contains(code))
+                throw Error(u"There is no trait %1."_s.arg(code));
+            if (used.contains(code))
+                throw Error(u"Two columns are matched to the trait %1."_s.arg(code));
+            used << code;
+        }
+
+        QList<qint64> plots; // read first, because the plots are changed below
+        each(u"SELECT plot_id FROM plots WHERE extra_data IS NOT NULL"_s, {}, [&](const QVariantList &r) { plots << r[0].toLongLong(); });
+        for (const qint64 plotId : std::as_const(plots)) {
+            const Rows found = select(u"SELECT extra_data, plot_barcode FROM plots WHERE plot_id = ?"_s, {plotId});
+            const QVariantList plot = found.value(0);
+            QJsonObject kept = QJsonDocument::fromJson(plot.value(0).toString().toUtf8()).object();
+            const int before = result.values;
+            bool changed = false;
+            for (const QString &column : kept.keys()) {
+                const auto code = traitOf.constFind(column);
+                if (code == traitOf.cend())
+                    continue;
+                const QString value = cellText(kept[column].toVariant()).trimmed();
+                if (isNoValue(value)) {
+                    kept.remove(column);
+                    changed = true;
+                    continue;
+                }
+                const Trait &trait = byCode[*code];
+                bool number = false;
+                const double d = value.toDouble(&number);
+                const auto stay = [&](const QString &reason) {
+                    ++result.stayed;
+                    if (warnings)
+                        *warnings << u"Plot %1: %2 = %3 stays as extra information, because %4."_s
+                                         .arg(plot[1].toString(), *code, value, reason);
+                };
+                if (!trait.isText && !(number && std::isfinite(d))) {
+                    stay(u"it is not a number"_s);
+                    continue;
+                }
+                const Rows old = select(u"SELECT value_numeric, value_text FROM current_observations "
+                                        u"WHERE plot_id = ? AND trait_id = ?"_s, {plotId, trait.id});
+                if (!old.isEmpty()) {
+                    const bool same = trait.isText ? old[0][1].toString() == value : old[0][0].isValid() && old[0][0].toDouble() == d;
+                    if (!same) {
+                        stay(u"the plot has another value for this trait"_s);
+                        continue;
+                    }
+                } else {
+                    if (!trait.isText && trait.outOfRange(d) && warnings)
+                        *warnings << u"Plot %1: %2 = %3 is outside the valid range"_s.arg(plot[1].toString(), *code, value);
+                    run(u"INSERT INTO observations (plot_id, trait_id, value_numeric, value_text, observer) "
+                        u"VALUES (?, ?, ?, ?, 'wheatdb_import')"_s,
+                        {plotId, trait.id, trait.isText ? QVariant() : QVariant(d), trait.isText ? QVariant(value) : QVariant()});
+                    ++result.values;
+                }
+                kept.remove(column);
+                changed = true;
+            }
+            if (changed) {
+                run(u"UPDATE plots SET extra_data = ? WHERE plot_id = ?"_s,
+                    {kept.isEmpty() ? QVariant() : QVariant(QString::fromUtf8(QJsonDocument(kept).toJson(QJsonDocument::Compact))), plotId});
+            }
+            result.plots += result.values > before;
+        }
+        log(u"Kept columns"_s, QStringList(used.cbegin(), used.cend()).first(std::min<qsizetype>(10, used.size())).join(u", "_s),
+            u"%1 values of %2 plots became trait values"_s.arg(result.values).arg(result.plots));
+    });
+    return result;
+}
+
 Database::AccessionResult Database::compareAccessions(const Table &table)
 {
     return readAccessions(table, true, false, nullptr);
@@ -799,7 +856,7 @@ Database::AccessionResult Database::importAccessions(const Table &table, const Q
                                                      QStringList *warnings)
 {
     AccessionResult result;
-    transaction([&] {
+    importTransaction([&] {
         result = readAccessions(table, overwrite, true, warnings);
         log(u"Import"_s, u"Accessions"_s,
             u"%1 lines added and %2 updated from %3 (%4)"_s.arg(result.added).arg(result.updated)
@@ -944,7 +1001,7 @@ int Database::importKasp(const QString &file, QStringList *warnings)
     static const QStringList noCall{u""_s, u"NTC"_s, u"Undetermined"_s, u"?"_s};
 
     int imported = 0;
-    transaction([&] {
+    importTransaction([&] {
         for (qsizetype i = 0; i < table.rows.size(); ++i) {
             const RowReader row(table, i);
             const QString call = row.optionalText(u"allele_call"_s);

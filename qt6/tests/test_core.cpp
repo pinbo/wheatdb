@@ -1705,6 +1705,239 @@ private slots:
         QCOMPARE(value(path, u"SELECT COUNT(*) FROM observations"_s).toInt(), 4);
     }
 
+    void seriesColumns()
+    {
+        const QString cover = u"Canopy Cover - UAS - %|day 100|COMP:0000041"_s;
+        const TraitColumn day = readTraitColumn(cover);
+        QCOMPARE(day.name, u"Canopy Cover - UAS, day 100"_s);
+        QCOMPARE(day.unit, u"%"_s);
+        QCOMPARE(day.ontologyId, u"COMP:0000041"_s);
+        QCOMPARE(day.series, u"Canopy Cover - UAS - %"_s);
+        QCOMPARE(readTraitColumn(u"Canopy ExGI - UAS - standard deviation|day 9|COMP:1"_s).name, u"Canopy ExGI - UAS, standard deviation, day 9"_s);
+        const TraitColumn yield = readTraitColumn(u"YLD kg/ha = Grain yield - kg/ha|CO_321:0001218"_s);
+        QCOMPARE(yield.name, u"Grain yield"_s);
+        QCOMPARE(yield.unit, u"kg/ha"_s);
+        QVERIFY(yield.series.isEmpty());
+        const QVariantMap trait = proposedTrait(u"Canopy ExGI - UAS - standard deviation|day 100|COMP:1"_s, false, {});
+        QCOMPARE(trait[u"trait_code"_s].toString(), u"CANOPY_EXGI_UAS_SD_DAY_100"_s);
+        QCOMPARE(trait[u"category"_s].toString(), u"Imaging"_s);
+
+        const QStringList columns{u"a"_s, cover, u"b"_s, u"Canopy Cover - UAS - %|day 101|COMP:0000042"_s, u"X - m|COMP:9"_s};
+        const QList<ColumnLine> lines = columnLines(columns, true);
+        QCOMPARE(lines.size(), 4);
+        QCOMPARE(lines[1].columns, (QStringList{columns[1], columns[3]}));
+        QCOMPARE(lines[1].label, u"Canopy Cover - UAS - % (2 columns)"_s);
+        QCOMPARE(lines[0].label, columns[4]); // traits first
+        QCOMPARE(lines[2].label, u"a"_s);
+        QCOMPARE(lines[3].label, u"b"_s);
+        QCOMPARE(columnLines(columns, false).size(), 5);
+    }
+
+    void keptColumns()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const QString path = db.path();
+        const QString yield = u"Grain yield - kg/ha|CO_321:0001218"_s, rust = u"LR"_s;
+        const Table file = readTable(csv("trial_name,location,year,plot_name,accession_name,row_number,col_number,"
+                                         + yield.toUtf8() + ",LR,Farm\n"
+                                         "T1,A,2023,p1,L1,1,1,6920.5,2,north\nT1,A,2023,p2,L2,1,2,7000,1HS,north\n"
+                                         "T1,A,2023,p3,L3,1,3,#N/A!,0,\nT1,A,2023,p4,L4,1,4,5000,.,\n"));
+        ImportTemplate t = suggestTemplate(file.columns, db.traits());
+        db.importPlots(applyTemplate(file, t), u"t"_s, {});
+        const auto extra = [&](const QString &plot) {
+            return value(path, u"SELECT extra_data FROM plots WHERE plot_barcode = '%1'"_s.arg(plot)).toString();
+        };
+        const QList<Database::KeptColumn> kept = db.keptColumns();
+        QCOMPARE(kept.size(), 3);
+        for (const auto &k : kept) {
+            QCOMPARE(k.values, k.name == u"Farm"_s ? 2 : 3);
+            QCOMPARE(k.numbers, k.name == u"Farm"_s ? 0 : k.name == rust ? 2 : 3);
+        }
+
+        // Wrong uses change nothing.
+        const QVariantMap newYield = proposedTrait(yield, false, {}), newRust = proposedTrait(rust, false, {});
+        const QString yieldCode = newYield[u"trait_code"_s].toString(), rustCode = newRust[u"trait_code"_s].toString();
+        const qsizetype traits = db.traits().size();
+        QVERIFY_THROWS_EXCEPTION(Error, db.keptToTraits({{yield, yieldCode}, {rust, yieldCode}}, {newYield}));
+        QVERIFY_THROWS_EXCEPTION(Error, db.keptToTraits({{yield, u"NONE"_s}}, {newYield}));
+        QCOMPARE(db.traits().size(), traits);
+
+        value(path, u"INSERT INTO observations (plot_id, trait_id, value_numeric, observer) SELECT plot_id, trait_id, 1, 'me' "
+               u"FROM plots, traits WHERE plot_barcode = 'p4' AND trait_code = 'GY_BUAC' RETURNING 1"_s);
+        QStringList warnings;
+        auto done = db.keptToTraits({{yield, yieldCode}, {rust, rustCode}}, {newYield, newRust}, &warnings);
+        QCOMPARE(done.values, 5);
+        QCOMPARE(done.plots, 4);
+        QCOMPARE(done.stayed, 1);
+        QCOMPARE(warnings.size(), 1);
+        QCOMPARE(observed(db, u"p1"_s, yieldCode), 6920.5);
+        QCOMPARE(observed(db, u"p3"_s, rustCode), 0.0);
+        QCOMPARE(extra(u"p1"_s), u"{\"Farm\":\"north\"}"_s);
+        QVERIFY(extra(u"p2"_s).contains(u"1HS"_s)); // not lost
+        QVERIFY(extra(u"p4"_s).isEmpty());
+        QCOMPARE(db.measuredTraits({1}).size(), 3);
+
+        // A value that differs from the one of the trait stays, the same one is not stored twice.
+        value(path, u"UPDATE plots SET extra_data = '{\"y\":\"7000\"}' WHERE plot_barcode IN ('p1', 'p2') RETURNING 1"_s);
+        done = db.keptToTraits({{u"y"_s, yieldCode}}, {});
+        QCOMPARE(done.values, 0);
+        QCOMPARE(done.stayed, 1);
+        QCOMPARE(observed(db, u"p1"_s, yieldCode), 6920.5);
+        QVERIFY(extra(u"p1"_s).contains(u"7000"_s));
+        QVERIFY(extra(u"p2"_s).isEmpty());
+
+        // New traits together with a trial: only those with values.
+        Database other(newPath(u".sqlite"_s));
+        t.others.insert(yield, yieldCode);
+        const auto result = other.importPlots(applyTemplate(file, t), u"t"_s, {}, 0, nullptr, {newYield, newRust});
+        QCOMPARE(result.plots, 4);
+        QCOMPARE(other.traits().size(), traits + 1);
+        QCOMPARE(observed(other, u"p2"_s, yieldCode), 7000.0);
+    }
+
+    void trialDates()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const QByteArray header = "trial_name,location,year,plot_name,accession_name,row_number,col_number,planting_date,harvest_date\n";
+        const auto import = [&](const QByteArray &rows, QStringList *warnings = nullptr) {
+            const Table file = readTable(csv(header + rows));
+            db.importPlots(applyTemplate(file, suggestTemplate(file.columns, db.traits())), u"t"_s, {}, 0, warnings);
+        };
+        const auto dates = [&](const QString &trial) {
+            return value(db.path(), u"SELECT COALESCE(planting_date, '') || ' ' || COALESCE(harvest_date, '') FROM trials "
+                                    u"WHERE trial_code = '%1'"_s.arg(trial)).toString();
+        };
+        QStringList warnings;
+        import("T1,A,2022,p1,L1,1,1,2021-October-05,2022-May-17\nT2,A,2022,p2,L1,1,1,2021-Oct-5,soon\n", &warnings);
+        QCOMPARE(dates(u"T1"_s), u"2021-10-05 2022-05-17"_s);
+        QCOMPARE(dates(u"T2"_s), u"2021-10-05 "_s);
+        QCOMPARE(warnings.filter(u"not a date"_s).size(), 1);
+        // Again: blank dates are filled in, the others stay.
+        import("T2,A,2022,p2,L1,1,1,2021-November-01,2022-June-02\nT1,A,2022,p1,L1,1,1,,\n");
+        QCOMPARE(dates(u"T1"_s), u"2021-10-05 2022-05-17"_s);
+        QCOMPARE(dates(u"T2"_s), u"2021-10-05 2022-06-02"_s);
+    }
+
+    void listOfMistakes()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const auto read = [&](const QByteArray &text) {
+            const Table file = readTable(csv(text));
+            return applyTemplate(file, suggestTemplate(file.columns, db.traits()));
+        };
+        const QByteArray header = "trial_name,location,year,plot_name,accession_name,Replicate,planting_date,Plant Height\n";
+        db.importPlots(read(header + "T0,A,2023,old,L1,1,,90\n"), u"t"_s, {});
+        const Table bad = read(header + "T1,A,2023,p1,L1,1,soon,tall\n"  // 2: no date, no number
+                                        "T1,B,2023,p2,,x,,400\n"         // 3: other location, no line, no rep, out of range
+                                        "T1,A,2023,,L1,1,,.\n"           // 4: no plot
+                                        "T1,A,2023,old,L1,1,,95\n"       // 5: in another trial
+                                        ",A,2023,p5,L1,1,,96\n"          // 6: no trial
+                                        "T1,A,2023,p1,L1,1,,85\n"        // 7: the plot of row 2
+                                        "T2,,1023,p7,L1,1,,high\n");     // 8: no location, wrong year, no number
+        const QList<ImportProblem> all = db.checkPlots(bad, {});
+        QStringList errors, notes;
+        for (const ImportProblem &p : all)
+            (p.mustFix ? errors : notes) << p.text().section(u' ', 0, 2);
+        QCOMPARE(errors.size(), 10);
+        QCOMPARE(notes.size(), 3);
+        QStringList rows;
+        for (const ImportProblem &p : all) {
+            if (p.mustFix)
+                rows << QString::number(p.row);
+        }
+        QCOMPARE(rows.join(u' '), u"2 3 3 3 4 5 6 8 8 8"_s);
+        QCOMPARE(all[1].column, u"Plant Height"_s); // as in the file
+        QCOMPARE(all[1].plot, u"p1"_s);
+        try {
+            db.importPlots(bad, u"t"_s, {});
+            QFAIL("imported a file with mistakes");
+        } catch (const ImportError &e) {
+            QCOMPARE(e.problems().size(), 13);
+            QVERIFY(e.message().startsWith(u"10 mistakes"_s));
+        }
+        QCOMPARE(value(db.path(), u"SELECT COUNT(*) FROM plots"_s).toInt(), 1);
+        QVERIFY(db.checkPlots(read(header + "T1,A,2023,p1,L1,1,2022-10-05,85\n"), {}).isEmpty());
+
+        // Trait values, also of a trait that is not stored yet
+        const QVariantMap trait = proposedTrait(u"Rust"_s, false, {});
+        const Table values = readTable(csv("plot_barcode,RUST,HT_CM\nold,1HS,9\nnone,2,90\nold,3,x\n"));
+        const QList<ImportProblem> found = db.checkPhenotypes(values, {trait});
+        QCOMPARE(found.size(), 5);
+        QCOMPARE(std::count_if(found.cbegin(), found.cend(), [](const ImportProblem &p) { return p.mustFix; }), 2);
+        QVERIFY_THROWS_EXCEPTION(ImportError, db.importPhenotypes(values, u"p"_s, {trait}));
+    }
+
+    void undoImport()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const QString path = db.path();
+        const auto read = [&](const QByteArray &text) {
+            const Table file = readTable(csv(text));
+            return applyTemplate(file, suggestTemplate(file.columns, db.traits()));
+        };
+        const auto content = [&] { // of all tables, exact to the last digit
+            QStringList all;
+            const QStringList tables = value(path, u"SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'table' "
+                                                   u"AND name NOT LIKE 'sqlite%' AND name NOT IN ('change_log', 'import_undo') ORDER BY name)"_s).toString().split(u',');
+            for (const QString &table : tables) {
+                const QString columns = value(path, u"SELECT group_concat('quote(\"' || name || '\")', '||') FROM pragma_table_info('%1')"_s.arg(table)).toString();
+                all << table + value(path, u"SELECT group_concat(r, ';') FROM (SELECT %1 AS r FROM %2 ORDER BY rowid)"_s.arg(columns, table)).toString();
+            }
+            return all;
+        };
+        QVERIFY(db.lastImport().what.isEmpty());
+        QVERIFY_THROWS_EXCEPTION(Error, db.undoLastImport());
+        const QStringList empty = content();
+        const QByteArray header = "trial_name,location,year,plot_name,accession_name,row_number,col_number,Plant Height,Farm\n";
+        db.importPlots(read(header + "T1,A,2023,p1,L1,1,1,85.123456789012345,x\nT1,A,2023,p2,L2,1,2,0.1,\n"), u"one"_s, {});
+        const QStringList first = content();
+        QVERIFY(first != empty);
+        QVERIFY(db.lastImport().what.contains(u"one"_s));
+        QVERIFY(db.lastImport().later.isEmpty());
+
+        // An import that replaces values, adds a trait, a line and a trial
+        const QVariantMap trait = proposedTrait(u"Rust"_s, false, {});
+        Table more = read(header + "T1,A,2023,p1,L1,3,4,70,y\nT2,B,2024,p3,L3,1,1,80,\n");
+        more.columns << u"RUST"_s;
+        for (auto &row : more.rows)
+            row << QVariant(2.5);
+        db.importPlots(more, u"two"_s, {}, 0, nullptr, {trait});
+        QVERIFY(content() != first);
+        QVERIFY_THROWS_EXCEPTION(Error, db.importPlots(read(header + "T1,A,2023,p1,L1,x,4,70,y\n"), u"bad"_s, {}));
+        QVERIFY(db.lastImport().what.contains(u"two"_s)); // a failed one does not count
+        db.undoLastImport();
+        QCOMPARE(content(), first);
+        QVERIFY(db.lastImport().what.isEmpty()); // only one step
+        QCOMPARE(value(path, u"SELECT COUNT(*) FROM temp.sqlite_master WHERE type = 'trigger'"_s).toInt(), 0);
+
+        // Kept columns and trait values
+        db.keptToTraits({{u"Farm"_s, u"RUST"_s}}, {proposedTrait(u"Rust"_s, true, {})});
+        db.undoLastImport();
+        QCOMPARE(content(), first);
+        db.importPhenotypes(readTable(csv("plot_barcode,HT_CM\np1,99\np2,98\n")), u"p"_s, {});
+        db.undoLastImport();
+        QCOMPARE(content(), first);
+        db.importAccessions(readTable(csv("designation,species\nL1,Triticum durum\nL9,\n")), u"a"_s, true);
+        db.undoLastImport();
+        QCOMPARE(content(), first);
+
+        // Later changes stay. Data that depend on the import prevent it.
+        db.importPlots(read(header + "T3,A,2023,q1,L7,1,1,85,x\n"), u"three"_s, {});
+        const qint64 plot = value(path, u"SELECT plot_id FROM plots WHERE plot_barcode = 'p2'"_s).toLongLong();
+        const qint64 height = value(path, u"SELECT trait_id FROM traits WHERE trait_code = 'HT_CM'"_s).toLongLong();
+        db.setObservation(plot, height, u"77"_s);
+        QCOMPARE(db.lastImport().later.size(), 1);
+        const qint64 added = value(path, u"SELECT plot_id FROM plots WHERE plot_barcode = 'q1'"_s).toLongLong();
+        db.setObservation(added, height + 1, u"3"_s);
+        const QStringList before = content();
+        QVERIFY_THROWS_EXCEPTION(Error, db.undoLastImport());
+        QCOMPARE(content(), before);
+        value(path, u"DELETE FROM observations WHERE plot_id = %1 AND trait_id = %2 RETURNING 1"_s.arg(added).arg(height + 1));
+        db.undoLastImport();
+        QCOMPARE(observed(db, u"p2"_s, u"HT_CM"_s), 77.0);
+        QCOMPARE(value(path, u"SELECT COUNT(*) FROM trials"_s).toInt(), 1);
+    }
+
     void chartStatistics()
     {
         const BoxStats s = boxStats({1, 2, 3, 4, 5, 6, 7, 8, 9, 40});

@@ -34,6 +34,7 @@ private:
     void openDatabase();
     void saveAs();
     void backup();
+    void undoImport();
     // Runs an action that changes the open file, then shows the new data.
     bool switchDatabase(const std::function<void()> &action);
 

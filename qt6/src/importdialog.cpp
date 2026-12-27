@@ -1,9 +1,11 @@
 #include "importdialog.h"
 
 #include "dialogs.h"
+#include "problemsdialog.h"
 #include "settings.h"
 #include "widgets.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDate>
 #include <QDialogButtonBox>
@@ -19,6 +21,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSet>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -30,6 +33,9 @@ using namespace Qt::StringLiterals;
 namespace {
 
 const QString templateGroup = u"importTemplates"_s;
+
+const QString askNew = u"ask"_s;     // opens the form for a new trait
+const QString useMixed = u"mixed"_s; // the days of a series have different uses
 
 // What happens when no column is chosen.
 QString withoutColumn(const QString &key)
@@ -54,6 +60,7 @@ ImportTrialDialog::ImportTrialDialog(Database &db, const TrialInfo *intoTrial, Q
     QStringList locations;
     attempt(this, u"Database Error"_s, [&] {
         m_traits = m_db.traits();
+        m_newTraits.setKnown(m_traits);
         for (const QVariantList &l : m_db.locations())
             locations << l[1].toString();
     });
@@ -184,11 +191,15 @@ ImportTrialDialog::ImportTrialDialog(Database &db, const TrialInfo *intoTrial, Q
     m_otherTable->setColumnWidth(0, 170);
     m_otherTable->setColumnWidth(1, 95);
     m_otherTable->horizontalHeader()->setStretchLastSection(true);
-    auto *hint = new QLabel(u"Choose the trait for a column with measurements. Kept columns are shown with the plots "
-                            u"and can be printed on labels."_s);
+    auto *hint = new QLabel(u"Choose a trait for each column with measurements. Kept columns are shown with the plots "
+                            u"and can be printed on labels, but field maps, charts and analyses only use traits."_s);
     hint->setWordWrap(true);
     auto *otherLayout = new QVBoxLayout(otherBox);
     otherLayout->addWidget(m_otherTable);
+    m_everyDay = new QCheckBox(u"List each day of a series on its own line"_s);
+    m_everyDay->hide();
+    connect(m_everyDay, &QCheckBox::toggled, this, &ImportTrialDialog::updateMatches);
+    otherLayout->addWidget(m_everyDay);
     otherLayout->addWidget(hint);
 
     auto *middle = new QHBoxLayout;
@@ -199,7 +210,11 @@ ImportTrialDialog::ImportTrialDialog(Database &db, const TrialInfo *intoTrial, Q
     m_status->setWordWrap(true);
     m_buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     m_buttons->button(QDialogButtonBox::Ok)->setText(u"Import"_s);
-    connect(m_buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    m_check = m_buttons->addButton(u"Check File"_s, QDialogButtonBox::ActionRole);
+    m_check->setAutoDefault(false);
+    m_check->setToolTip(u"Lists everything to fix or to look at, without importing"_s);
+    connect(m_check, &QPushButton::clicked, this, [this] { check(true); });
+    connect(m_buttons, &QDialogButtonBox::accepted, this, &ImportTrialDialog::accept);
     connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
     auto *layout = new QVBoxLayout(this);
@@ -243,6 +258,30 @@ bool ImportTrialDialog::openFile(const QString &path)
     return true;
 }
 
+bool ImportTrialDialog::check(bool always)
+{
+    return checkImport(this, source(), always, [this] {
+        qint64 into = 0;
+        for (const QVariantList &t : m_db.trials()) {
+            if (!m_newTrial && t[1].toString() == m_intoTrial)
+                into = t[0].toLongLong();
+        }
+        return m_db.checkPlots(table(), trial(), into, newTraits());
+    }, [this] { // keeps the matches
+        const ImportTemplate before = currentTemplate();
+        if (!load(true))
+            return false;
+        showTemplate(before.fits(m_table.columns) ? before : suggestTemplate(m_table.columns, m_traits));
+        return m_buttons->button(QDialogButtonBox::Ok)->isEnabled();
+    });
+}
+
+void ImportTrialDialog::accept()
+{
+    if (check(false))
+        QDialog::accept();
+}
+
 void ImportTrialDialog::guessHeaderRow()
 {
     const QSignalBlocker blocker(m_headerRow);
@@ -253,9 +292,10 @@ void ImportTrialDialog::guessHeaderRow()
     }
 }
 
-bool ImportTrialDialog::load()
+bool ImportTrialDialog::load(bool again)
 {
     m_table = {};
+    again ? m_newTraits.clearProposals() : m_newTraits.clear();
     const bool ok = !m_file->text().isEmpty() && attempt(this, u"File Error"_s, [this] {
         m_table = readTable(m_file->text(), m_sheet->currentText(), m_headerRow->value());
     });
@@ -314,10 +354,20 @@ void ImportTrialDialog::showTemplate(const ImportTemplate &t)
     }
     // Columns that the template does not know, such as traits added later, are matched by name.
     const ImportTemplate guess = suggestTemplate(m_table.columns, m_traits);
-    m_others = t.others;
-    for (auto it = guess.others.cbegin(); it != guess.others.cend(); ++it) {
-        if (!m_others.contains(it.key()))
-            m_others.insert(it.key(), it.value());
+    m_others.clear();
+    for (const QString &column : std::as_const(m_table.columns)) {
+        QString use = t.others.value(column);
+        const bool known = use == ImportTemplate::Keep || use == ImportTemplate::Ignore
+            || std::any_of(m_traits.cbegin(), m_traits.cend(), [&](const Trait &trait) { return trait.code == use; });
+        if (!known) {
+            const TraitColumn read = readTraitColumn(column);
+            // A series can have hundreds of days, which would fill all lists of traits.
+            const bool isTrait = use == ImportTemplate::New || (!read.ontologyId.isEmpty() && read.series.isEmpty());
+            use = guess.others.value(column, isTrait ? ImportTemplate::New : ImportTemplate::Keep);
+        }
+        if (use == ImportTemplate::New)
+            m_newTraits.propose(column, mostlyText(m_table, column));
+        m_others.insert(column, use);
     }
     m_trialColumns.clear();
     for (const ImportField &field : importFields()) {
@@ -362,11 +412,8 @@ QString ImportTrialDialog::example(const QString &column) const
 
 void ImportTrialDialog::updateMatches()
 {
-    QStringList used = m_trialColumns.values();
     for (const Row &row : std::as_const(m_rows)) {
         const QString column = row.column->currentData().toString();
-        if (!column.isEmpty())
-            used << column;
         const QString text = example(column);
         row.example->setText(column.isEmpty() ? QString()
                              : text.isEmpty() ? u"<i>no values</i>"_s : text.left(40).toHtmlEscaped());
@@ -376,22 +423,20 @@ void ImportTrialDialog::updateMatches()
         }
     }
 
+    const QStringList others = otherColumns();
+    m_everyDay->setVisible(m_everyDay->isChecked() || columnLines(others, true).size() < others.size());
+    const QList<ColumnLine> lines = columnLines(others, !m_everyDay->isChecked());
     m_otherTable->setRowCount(0);
-    for (const QString &column : std::as_const(m_table.columns)) {
-        if (used.contains(column))
-            continue;
-        const int line = m_otherTable->rowCount();
-        m_otherTable->insertRow(line);
-        m_otherTable->setItem(line, 0, new QTableWidgetItem(column));
-        m_otherTable->setItem(line, 1, new QTableWidgetItem(example(column)));
+    m_otherTable->setRowCount(int(lines.size()));
+    for (int line = 0; line < m_otherTable->rowCount(); ++line) {
+        const QStringList &columns = lines[line].columns;
+        auto *name = new QTableWidgetItem(lines[line].label);
+        name->setToolTip(columns.size() == 1 ? columns[0] : columns[0] + u"\n...\n"_s + columns.last());
+        m_otherTable->setItem(line, 0, name);
+        m_otherTable->setItem(line, 1, new QTableWidgetItem(example(columns[0])));
         auto *use = new QComboBox;
-        use->addItem(u"Keep"_s, ImportTemplate::Keep);
-        use->addItem(u"Leave out"_s, ImportTemplate::Ignore);
-        for (const Trait &t : std::as_const(m_traits))
-            use->addItem(u"Trait: %1 (%2)"_s.arg(t.name, t.code), t.code);
-        use->setCurrentIndex(std::max(0, use->findData(m_others.value(column, ImportTemplate::Keep))));
-        connect(use, &QComboBox::activated, this,
-                [this, use, column] { m_others.insert(column, use->currentData().toString()); });
+        fillUses(use, columns);
+        connect(use, &QComboBox::activated, this, [this, use, columns] { chooseUse(use, columns); });
         m_otherTable->setCellWidget(line, 2, use);
     }
 
@@ -415,9 +460,101 @@ void ImportTrialDialog::updateMatches()
                       : count < m_table.rows.size() ? u"%1 plots ready to import. The other %2 rows are for other trials."_s
                                                           .arg(count).arg(m_table.rows.size() - count)
                                                     : u"%1 plots ready to import."_s.arg(count));
+    if (problem.isEmpty()) {
+        const qsizetype created = newTraits().size();
+        QString more = created ? u" %1 new traits."_s.arg(created) : QString();
+        if (const int kept = keptColumns())
+            more += u" %1 columns are kept with the plots, but maps, charts and analyses cannot use them."_s.arg(kept);
+        m_status->setText(m_status->text() + more);
+    }
     m_buttons->button(QDialogButtonBox::Ok)->setEnabled(problem.isEmpty());
-    m_saveTemplate->setEnabled(haveFile && !used.isEmpty());
+    m_check->setEnabled(problem.isEmpty());
+    m_saveTemplate->setEnabled(haveFile && others.size() < m_table.columns.size());
     m_deleteTemplate->setEnabled(!m_template->currentData().toString().isEmpty());
+}
+
+QStringList ImportTrialDialog::otherColumns() const
+{
+    QStringList used = m_trialColumns.values();
+    for (const Row &row : m_rows)
+        used << row.column->currentData().toString();
+    QStringList others;
+    for (const QString &column : m_table.columns) {
+        if (!used.contains(column))
+            others << column;
+    }
+    return others;
+}
+
+void ImportTrialDialog::fillUses(QComboBox *combo, const QStringList &columns)
+{
+    combo->clear();
+    combo->addItem(u"Keep (not a trait)"_s, ImportTemplate::Keep);
+    combo->addItem(u"Leave out"_s, ImportTemplate::Ignore);
+    if (columns.size() > 1) {
+        const auto kindOf = [this](const QString &column) {
+            const QString use = m_others.value(column, ImportTemplate::Keep);
+            return use == ImportTemplate::Keep || use == ImportTemplate::Ignore ? use : ImportTemplate::New;
+        };
+        combo->addItem(u"A trait for each of the %1 columns"_s.arg(columns.size()), ImportTemplate::New);
+        const QString first = kindOf(columns[0]);
+        const bool same = std::all_of(columns.cbegin(), columns.cend(), [&](const QString &c) { return kindOf(c) == first; });
+        if (!same)
+            combo->addItem(u"Different uses, see each line"_s, useMixed);
+        combo->setCurrentIndex(combo->findData(same ? first : useMixed));
+        return;
+    }
+    if (m_newTraits.contains(columns[0])) {
+        combo->addItem(m_newTraits.title(columns[0]), ImportTemplate::New);
+        combo->addItem(u"Change the new trait..."_s, askNew);
+    } else {
+        combo->addItem(u"New trait..."_s, askNew);
+    }
+    combo->insertSeparator(combo->count());
+    for (const Trait &t : std::as_const(m_traits))
+        combo->addItem(u"Trait: "_s + traitTitle(t.name, t.unit, t.code), t.code);
+    combo->setCurrentIndex(std::max(0, combo->findData(m_others.value(columns[0], ImportTemplate::Keep))));
+    combo->setToolTip(combo->currentText());
+}
+
+void ImportTrialDialog::chooseUse(QComboBox *combo, const QStringList &columns)
+{
+    const QString use = combo->currentData().toString();
+    if (use == askNew) {
+        if (m_newTraits.edit(columns[0], mostlyText(m_table, columns[0]), this))
+            m_others.insert(columns[0], ImportTemplate::New);
+    } else if (use != useMixed) {
+        for (const QString &column : columns) {
+            const QString code = use == ImportTemplate::New && columns.size() > 1 ? matchingTrait(column, m_traits) : QString();
+            if (use == ImportTemplate::New && code.isEmpty())
+                m_newTraits.propose(column, mostlyText(m_table, column));
+            m_others.insert(column, code.isEmpty() ? use : code);
+        }
+    }
+    // Later, because it replaces the box that calls this
+    QMetaObject::invokeMethod(this, [this] {
+        const int place = m_otherTable->verticalScrollBar()->value();
+        updateMatches();
+        m_otherTable->verticalScrollBar()->setValue(place);
+    }, Qt::QueuedConnection);
+}
+
+QList<QVariantMap> ImportTrialDialog::newTraits() const
+{
+    QStringList columns;
+    for (const QString &column : otherColumns()) {
+        if (m_others.value(column) == ImportTemplate::New)
+            columns << column;
+    }
+    return m_newTraits.of(columns);
+}
+
+int ImportTrialDialog::keptColumns() const
+{
+    int count = 0;
+    for (const QString &column : otherColumns())
+        count += m_others.value(column, ImportTemplate::Keep) == ImportTemplate::Keep;
+    return count;
 }
 
 void ImportTrialDialog::listTemplates(const QString &current)
@@ -476,6 +613,14 @@ Table ImportTrialDialog::table() const
         }
     }
     ImportTemplate t = currentTemplate();
+    for (QString &use : t.others) {
+        if (use == ImportTemplate::New)
+            use = ImportTemplate::Ignore; // those of fields
+    }
+    for (const QString &column : otherColumns()) {
+        if (m_others.value(column) == ImportTemplate::New)
+            t.others.insert(column, m_newTraits.code(column));
+    }
     for (const QString &column : m_trialColumns) // about the trial, which exists already
         t.others.insert(column, ImportTemplate::Ignore);
     for (const QString &key : m_trialColumns.keys())

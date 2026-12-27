@@ -733,7 +733,7 @@ void TrialsPage::importTrial(bool intoSelected, const QString &file)
         QStringList warnings;
         if (!attempt(this, u"Import Error"_s, [&] {
                 result = m_db.importPlots(dialog.table(), dialog.source(), dialog.trial(),
-                                          intoSelected ? trialId() : 0, &warnings);
+                                          intoSelected ? trialId() : 0, &warnings, dialog.newTraits());
             }))
             continue; // the matches are kept
         refresh();
@@ -744,9 +744,19 @@ void TrialsPage::importTrial(bool intoSelected, const QString &file)
         showResult(this, u"Import Complete"_s, u"Imported %1 plots into %2."_s
                        .arg(result.plots).arg(result.trials.size() > 5 ? u"%1 trials"_s.arg(result.trials.size())
                                                                        : result.trials.join(u", "_s))
+                       + (dialog.keptColumns() ? u" %1 columns are kept with the plots. To use them in maps, charts and analyses, choose "
+                                                 u"File > Import > Traits from Kept Columns."_s.arg(dialog.keptColumns()) : QString())
                        + m_db.issueHint(result.trials), warnings);
         return;
     }
+}
+
+void TrialsPage::makeKeptTraits()
+{
+    if (ColumnImportDialog(m_db, ColumnImportDialog::Kept, this).exec() != QDialog::Accepted)
+        return;
+    refresh();
+    emit changed();
 }
 
 void TrialsPage::importPhenotypes(const QString &file)

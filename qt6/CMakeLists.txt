@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(WheatDB VERSION 0.2.1 LANGUAGES CXX)
+project(WheatDB VERSION 0.2.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,6 +27,8 @@ qt_add_library(wheatcore STATIC
     src/fieldbookapp.cpp src/fieldbookapp.h
     src/fieldmodel.cpp src/fieldmodel.h
     src/filter.cpp src/filter.h
+    src/importcheck.cpp src/rowreader.h
+    src/importundo.cpp
     src/keystore.cpp src/keystore.h
     src/labels.cpp src/labels.h
     src/linereport.cpp src/linereport.h
@@ -85,6 +87,8 @@ qt_add_executable(WheatDB
     src/chartspage.cpp src/chartspage.h
     src/chartview.cpp src/chartview.h
     src/columnimport.cpp src/columnimport.h
+    src/newtraits.cpp src/newtraits.h
+    src/problemsdialog.cpp src/problemsdialog.h
     src/comparepage.cpp src/comparepage.h
     src/datacheckpage.cpp src/datacheckpage.h
     src/dialogs.cpp src/dialogs.h

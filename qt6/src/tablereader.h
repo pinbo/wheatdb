@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -24,9 +25,32 @@ struct Table {
     QStringList columns;
     QList<QList<QVariant>> rows;
     QList<int> fileRows; // row number in the file, for error messages
+    QHash<QString, QString> fileNames = {}; // of columns that were given another name
 
     QVariant at(qsizetype row, const QString &column) const;
     void requireColumns(const QStringList &names) const;
+    QString nameInFile(const QString &column) const { return fileNames.value(column, column); }
+};
+
+// Something in a file that is wrong, or only worth a look.
+struct ImportProblem {
+    int row = 0; // in the file, 0 for the whole file
+    QString plot = {};
+    QString column = {}; // as in the file
+    QString problem = {}; // such as "is empty"
+    bool mustFix = true; // the file cannot be imported as it is
+
+    QString text() const;
+};
+
+// All problems of a file that cannot be imported.
+class ImportError : public Error {
+public:
+    explicit ImportError(const QList<ImportProblem> &problems);
+    const QList<ImportProblem> &problems() const { return m_problems; }
+
+private:
+    QList<ImportProblem> m_problems;
 };
 
 QStringList sheetNames(const QString &path); // empty for .csv
