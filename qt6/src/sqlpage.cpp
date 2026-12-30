@@ -68,7 +68,9 @@ SqlPage::SqlPage(Database &db) : Page(db)
 {
     m_editor = new QPlainTextEdit;
     m_editor->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    m_editor->setPlaceholderText(u"Type SQL here, for example:\n\nSELECT designation, stage FROM germplasm WHERE stage = 'Variety';\n\n"
+    m_editor->setPlaceholderText(u"Type SQL here, for example:\n\n"_s
+        + (db.kind() == Database::Kind::Generic ? u"SELECT * FROM \"My table\" WHERE \"My column\" > 10;"_s
+                                                : u"SELECT designation, stage FROM germplasm WHERE stage = 'Variety';"_s) + u"\n\n"
                                  u"Separate several commands with semicolons. Select a part to run only that."_s);
     m_editor->setPlainText(appSettings().value(u"sql/editor"_s).toString());
     m_tables = new QTreeWidget;

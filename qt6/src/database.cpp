@@ -131,9 +131,9 @@ void Database::openExisting(const QString &path)
     open(path, Mode::Existing);
 }
 
-void Database::createNew(const QString &path)
+void Database::createNew(const QString &path, Kind kind)
 {
-    open(path, Mode::New);
+    open(path, Mode::New, kind);
 }
 
 int Database::saveAs(const QString &path, const Progress &progress)
@@ -158,7 +158,7 @@ int Database::saveAs(const QString &path, const Progress &progress)
     }
 }
 
-void Database::open(const QString &path, Mode mode)
+void Database::open(const QString &path, Mode mode, Kind newKind)
 {
     const bool exists = QFileInfo::exists(path);
     if (mode == Mode::Existing && !exists)
@@ -169,6 +169,7 @@ void Database::open(const QString &path, Mode mode)
         throw Error(u"Cannot create folder %1"_s.arg(QFileInfo(path).absolutePath()));
 
     const QString oldPath = m_path, oldConnection = m_connection;
+    const Kind oldKind = m_kind;
     QSqlDatabase oldDb = m_db;
     m_path = QFileInfo(path).absoluteFilePath();
     m_connection = QUuid::createUuid().toString();
@@ -178,23 +179,34 @@ void Database::open(const QString &path, Mode mode)
         if (!m_db.open())
             throw Error(u"Cannot open %1: %2"_s.arg(path, m_db.lastError().text()));
         // media_files is the last table in schema.sql.
-        bool isWheatDb = false;
+        bool isWheatDb = false, isGeneric = false, isEmpty = false;
         try {
             isWheatDb = scalar(u"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' "
                                u"AND name IN ('germplasm', 'plots', 'media_files')"_s).toInt() == 3;
+            isEmpty = scalar(u"SELECT COUNT(*) FROM sqlite_master"_s).toInt() == 0;
+            if (!isWheatDb && scalar(u"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'wheatdb_info'"_s).isValid())
+                isGeneric = scalar(u"SELECT value FROM wheatdb_info WHERE name = 'kind'"_s).toString() == "generic"_L1;
         } catch (const Error &) {
             throw Error(u"%1 is not a database."_s.arg(path));
         }
-        if (mode == Mode::Existing && !isWheatDb)
+        if (!isWheatDb && !isGeneric && (mode == Mode::Existing || !isEmpty))
             throw Error(u"%1 is not a WheatDB database. It was not changed."_s.arg(path));
         run(u"PRAGMA foreign_keys = ON"_s);
+        m_kind = isGeneric || (isEmpty && newKind == Kind::Generic) ? Kind::Generic : Kind::Breeding;
+        if (isGeneric && scalar(u"PRAGMA user_version"_s).toInt() > 1)
+            throw Error(u"This database was made by a newer version of WheatDB. Please update the app."_s);
         if (isWheatDb)
             migrate(true);
+        else if (m_kind == Kind::Generic && isEmpty)
+            makeGenericSchema();
+        else if (m_kind == Kind::Generic)
+            ; // nothing to update yet
         else
             applySchema();
     } catch (...) {
         m_db.close();
         m_db = oldDb;
+        m_kind = oldKind;
         QSqlDatabase::removeDatabase(m_connection);
         if (mode == Mode::New)
             QFile::remove(m_path);
@@ -203,6 +215,8 @@ void Database::open(const QString &path, Mode mode)
         throw;
     }
     m_subset = {}; // it was kept in the old connection
+    m_choice = {};
+    m_chosenTable.clear();
     if (!oldConnection.isEmpty()) {
         oldDb.close();
         oldDb = QSqlDatabase();
@@ -315,6 +329,8 @@ void Database::transaction(const std::function<void()> &body)
 
 void Database::applySchema()
 {
+    if (m_kind == Kind::Generic)
+        throw Error(u"%1 is a generic database."_s.arg(m_path));
     const QStringList statements = splitSql(readResource(u"schema.sql"_s));
     for (const QString &sql : statements)
         run(sql);

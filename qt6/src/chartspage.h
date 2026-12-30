@@ -3,10 +3,9 @@
 #include "chartview.h"
 #include "pages.h"
 
+class ChartPanel;
 class QFormLayout;
-class QScrollArea;
 class QSpinBox;
-class QStackedWidget;
 class TrialChooser;
 
 // Box plots, histograms, scatter plots, ranked means and correlations of the selected trials.
@@ -23,8 +22,6 @@ private:
     void updateOptions();
     void draw();
     Chart makeChart(QStringList *notes);
-    void showData(); // fills the table with the numbers behind the chart
-    void exportPicture();
 
     Chart::Type type() const;
     bool useMeans() const;
@@ -43,11 +40,7 @@ private:
     QComboBox *m_labels;
     QCheckBox *m_points;
     QCheckBox *m_trend;
-    QStackedWidget *m_stack;
-    ChartView *m_view;
-    QScrollArea *m_scroll;
-    DataTable *m_table;
-    QLabel *m_notes;
+    ChartPanel *m_panel;
 
     QList<Trait> m_traits; // numeric, with values in the selected trials
     // Only the traits in the chart are kept in memory.
@@ -57,6 +50,4 @@ private:
     QList<ChartRecord> m_means; // adjusted line means
     QList<qint64> m_meanTraits;
     Analysis m_analysis;
-    Chart m_chart;
-    bool m_tableFilled = false;
 };

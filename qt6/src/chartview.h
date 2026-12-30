@@ -1,6 +1,7 @@
 #pragma once
 
 #include "chartdata.h"
+#include "tablereader.h"
 
 #include <QPixmap>
 #include <QWidget>
@@ -39,7 +40,16 @@ struct Chart {
     QStringList names;           // matrix
     QList<QList<Trend>> matrix;
     std::function<QString(const Mark &)> describe; // makes the text of a mark only when it is needed
+    QString groupTitle;          // what the groups are, for the table with the numbers
+    QStringList dataHeaders;     // of a scatter plot, whose table has a row for each point
+    std::function<void(const RowSink &)> dataRows;
 };
+
+void orderByMedian(QList<Chart::Group> &groups, int order); // 1: high first, 2: low first, 0: as they are
+// Three colors can be told apart safely. The largest groups get them, the others become one. Returns whether there were more.
+bool keepThreeGroups(QList<Chart::Group> &groups);
+QString chartNumber(double v);
+QString pText(double p);
 
 class ChartView : public QWidget {
     Q_OBJECT

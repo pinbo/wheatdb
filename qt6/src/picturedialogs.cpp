@@ -119,19 +119,19 @@ void withProgress(QWidget *parent, const QString &text, const std::function<void
     });
 }
 
-bool showPictures(Database &db, PictureOf kind, qint64 id, const QString &name, QWidget *parent)
+bool showPictures(Database &db, PictureOf kind, qint64 id, const QString &name, QWidget *parent, const QString &table)
 {
-    PicturesDialog dialog(db, kind, id, name, parent);
+    PicturesDialog dialog(db, kind, id, name, parent, table);
     dialog.exec();
     return dialog.changed();
 }
 
 // ---- PicturesDialog ----
 
-PicturesDialog::PicturesDialog(Database &db, PictureOf kind, qint64 id, const QString &name, QWidget *parent)
-    : QDialog(parent), m_db(db), m_kind(kind), m_id(id)
+PicturesDialog::PicturesDialog(Database &db, PictureOf kind, qint64 id, const QString &name, QWidget *parent, const QString &table)
+    : QDialog(parent), m_db(db), m_kind(kind), m_id(id), m_table(table)
 {
-    setWindowTitle(u"Pictures of %1 %2"_s.arg(kind == PictureOf::Line ? u"Line"_s : kind == PictureOf::Plot ? u"Plot"_s : u"Trial"_s, name));
+    setWindowTitle(u"Pictures of %1 %2"_s.arg(kind == PictureOf::Line ? u"Line"_s : kind == PictureOf::Plot ? u"Plot"_s : kind == PictureOf::Trial ? u"Trial"_s : table, name));
     resize(940, 680);
     m_pool.setMaxThreadCount(2);
 
@@ -199,7 +199,7 @@ void PicturesDialog::load()
     ++m_round;
     m_list->clear();
     m_pictures.clear();
-    attempt(this, u"Database Error"_s, [this] { m_pictures = m_db.pictures(m_kind, m_id); });
+    attempt(this, u"Database Error"_s, [this] { m_pictures = m_db.pictures(m_kind, m_id, m_table); });
     if (m_pictures.isEmpty()) {
         m_count->setText(u"No pictures yet. Use Add Pictures, or drag files into this window."_s);
     } else {
@@ -214,13 +214,14 @@ void PicturesDialog::load()
 
 void PicturesDialog::showMore()
 {
+    const bool single = m_kind == PictureOf::Plot || m_kind == PictureOf::Row; // all are of the same
     const double ratio = devicePixelRatioF();
     const int first = m_list->count(), end = int(std::min<qsizetype>(m_pictures.size(), first + atOnce));
     for (int i = first; i < end; ++i) {
         const Picture &p = m_pictures[i];
         const QString path = m_db.pictureFile(p.file);
         QStringList text;
-        if (m_kind != PictureOf::Plot)
+        if (!single)
             text << origin(p);
         if (p.ofPlot && m_kind == PictureOf::Line)
             text << u"%1, %2"_s.arg(p.trial, p.location);
@@ -231,13 +232,13 @@ void PicturesDialog::showMore()
             text << p.note;
         for (QString &line : text)
             line = fontMetrics().elidedText(line, Qt::ElideRight, previewSize.width());
-        while (text.size() < (m_kind == PictureOf::Plot ? 2 : m_kind == PictureOf::Trial ? 4 : 4))
+        while (text.size() < (single ? 2 : 4))
             text << QString(); // the same height for all
         auto *item = new QListWidgetItem(framed({}, ratio, palette(), path.isEmpty() ? u"The file is missing"_s : QString()),
                                          text.join(u'\n'), m_list);
         item->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
-        item->setToolTip(details(p) + (p.note.isEmpty() ? QString() : u'\n' + p.note) + u'\n' + p.original
-                         + (path.isEmpty() ? u"\nExpected in "_s + m_db.pictureFolder() : QString()));
+        item->setToolTip((details(p) + (p.note.isEmpty() ? QString() : u'\n' + p.note) + u'\n' + p.original
+                          + (path.isEmpty() ? u"\nExpected in "_s + m_db.pictureFolder() : QString())).trimmed());
         if (path.isEmpty())
             continue;
         m_pool.start([this, path, i, ratio, round = m_round] {
@@ -271,7 +272,7 @@ void PicturesDialog::add(const QStringList &files)
 {
     QList<NewPicture> pictures;
     for (const QString &file : files)
-        pictures << NewPicture{m_kind, m_id, file};
+        pictures << NewPicture{m_kind, m_id, file, {}, {}, m_table};
     Database::AddedPictures result;
     if (!attempt(this, u"Pictures Not Added"_s, [&] {
             withProgress(this, u"Adding pictures..."_s, [&](const Database::Progress &progress) { result = m_db.addPictures(pictures, progress); });
@@ -448,12 +449,26 @@ bool PictureViewer::eventFilter(QObject *object, QEvent *event)
 
 // ---- PictureImportDialog ----
 
-PictureImportDialog::PictureImportDialog(Database &db, const QStringList &paths, QWidget *parent) : QDialog(parent), m_db(db)
+PictureImportDialog::PictureImportDialog(Database &db, const QStringList &paths, QWidget *parent, const QString &table) : QDialog(parent), m_db(db)
 {
-    setWindowTitle(u"Import Pictures of Plots"_s);
+    const bool ofRows = !table.isEmpty();
+    setWindowTitle(ofRows ? u"Import Pictures of "_s + table : u"Import Pictures of Plots"_s);
     resize(760, 560);
-    const QHash<QString, Database::PlotPlace> places = db.plotPlaces();
+    QHash<QString, Database::PlotPlace> places;
+    QStringList keys;
+    if (ofRows) {
+        const UserTable shape = db.userTable(table);
+        keys = shape.keyColumns().isEmpty() ? QStringList{shape.columns.value(0).name} : shape.keyColumns();
+        const QHash<QString, qint64> rows = db.rowNames(shape);
+        for (auto it = rows.cbegin(); it != rows.cend(); ++it) {
+            if (*it >= 0) // otherwise it is not known which row
+                places.insert(it.key(), {*it, table});
+        }
+    } else {
+        places = db.plotPlaces();
+    }
     const PlotNames names(places);
+    const QString one = ofRows ? u"row"_s : u"plot"_s;
     const QStringList suffixes = pictureSuffixes();
     Rows rows;
     QSet<QString> trials;
@@ -475,12 +490,12 @@ PictureImportDialog::PictureImportDialog(Database &db, const QStringList &paths,
         const QString plot = names.plotOf(file.fileName());
         if (plot.isEmpty()) {
             ++unknown;
-            m_warnings << u"%1: no plot with this name"_s.arg(file.fileName());
-            rows << QVariantList{0, file.fileName(), u"(no plot found)"_s, QVariant()};
+            m_warnings << file.fileName() + u": no single "_s + one + u" with this name"_s;
+            rows << QVariantList{0, file.fileName(), u"(no "_s + one + u" found)"_s, QVariant()};
             continue;
         }
         const Database::PlotPlace place = places[plot];
-        m_new << NewPicture{PictureOf::Plot, place.id, file.filePath()};
+        m_new << NewPicture{ofRows ? PictureOf::Row : PictureOf::Plot, place.id, file.filePath(), {}, {}, table};
         trials << place.trial;
         plots << place.id;
         rows << QVariantList{place.id, file.fileName(), plot, place.trial};
@@ -492,16 +507,19 @@ PictureImportDialog::PictureImportDialog(Database &db, const QStringList &paths,
     if (rows.isEmpty()) {
         text << u"There are no pictures here."_s;
     } else {
-        text << u"%1 for %2 plot%3 in %4 trial%5 will be added."_s.arg(amount(m_new.size())).arg(plots.size())
-                    .arg(plots.size() == 1 ? QString() : u"s"_s).arg(trials.size()).arg(trials.size() == 1 ? QString() : u"s"_s);
+        text << (ofRows ? amount(m_new.size()) + u" for %1 row%2 will be added."_s.arg(plots.size()).arg(plots.size() == 1 ? QString() : u"s"_s)
+                        : u"%1 for %2 plot%3 in %4 trial%5 will be added."_s.arg(amount(m_new.size())).arg(plots.size())
+                    .arg(plots.size() == 1 ? QString() : u"s"_s).arg(trials.size()).arg(trials.size() == 1 ? QString() : u"s"_s));
         if (unknown > 0)
-            text << u"%1 will be skipped, because no plot has this name."_s.arg(amount(unknown));
+            text << amount(unknown) + u" will be skipped, because no single "_s + one + u" has this name."_s;
     }
-    text << u"A file name must start with the barcode of the plot, such as PLOT123.jpg, PLOT123_1.jpg or PLOT123 spike.jpg."_s;
+    text << (ofRows ? u"A file name must start with what is in "_s + keys.join(u" and "_s) + (keys.size() > 1 ? u", with _ between them"_s : QString())
+                          + u", such as A12.jpg, A12_1.jpg or A12 front.jpg for A12."_s
+                    : u"A file name must start with the barcode of the plot, such as PLOT123.jpg, PLOT123_1.jpg or PLOT123 spike.jpg."_s);
     auto *label = new QLabel(text.join(u'\n'));
     label->setWordWrap(true);
-    auto *table = new DataTable;
-    table->setSource({u"File"_s, u"Plot"_s, u"Trial"_s}, [rows](const RowSink &sink) {
+    auto *list = new DataTable;
+    list->setSource({u"File"_s, ofRows ? u"Row"_s : u"Plot"_s, ofRows ? u"Table"_s : u"Trial"_s}, [rows](const RowSink &sink) {
         for (const QVariantList &row : rows)
             sink(row);
     });
@@ -511,7 +529,7 @@ PictureImportDialog::PictureImportDialog(Database &db, const QStringList &paths,
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(label);
-    layout->addWidget(table, 1);
+    layout->addWidget(list, 1);
     layout->addWidget(buttons);
 }
 
@@ -531,10 +549,10 @@ void PictureImportDialog::accept()
     QDialog::accept();
 }
 
-bool importPlotPictures(Database &db, QStringList paths, QWidget *parent)
+bool importPlotPictures(Database &db, QStringList paths, QWidget *parent, const QString &table)
 {
     if (paths.isEmpty()) {
-        const QString folder = QFileDialog::getExistingDirectory(parent, u"Folder with Pictures of Plots"_s, appSettings().value(folderKey).toString());
+        const QString folder = QFileDialog::getExistingDirectory(parent, table.isEmpty() ? u"Folder with Pictures of Plots"_s : u"Folder with Pictures"_s, appSettings().value(folderKey).toString());
         if (folder.isEmpty())
             return false;
         appSettings().setValue(folderKey, folder);
@@ -542,7 +560,7 @@ bool importPlotPictures(Database &db, QStringList paths, QWidget *parent)
     }
     bool added = false;
     attempt(parent, u"Import Error"_s, [&] {
-        PictureImportDialog dialog(db, paths, parent);
+        PictureImportDialog dialog(db, paths, parent, table);
         if (dialog.exec() != QDialog::Accepted)
             return;
         added = true;

@@ -19,6 +19,8 @@ public:
     QString message() const { return QString::fromUtf8(what()); }
 };
 
+using Rows = QList<QVariantList>;
+
 // A sheet of a .csv, .xlsx or .xls file. The first filled row holds the column names.
 // A missing value is an invalid QVariant; other cells hold QString, qint64, double or bool.
 struct Table {

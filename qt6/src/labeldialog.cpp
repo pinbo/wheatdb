@@ -4,6 +4,7 @@
 #include "widgets.h"
 
 #include <QCheckBox>
+#include <QCollator>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
@@ -17,11 +18,14 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollArea>
+#include <QSet>
 #include <QSignalBlocker>
 #include <QTableWidget>
 #include <QTimer>
@@ -34,6 +38,7 @@ namespace {
 
 const QString designGroup = u"labelDesigns"_s;
 const QString lastGroup = u"lastLabelDesign"_s;
+const QString lastTableGroup = u"lastTableLabelDesigns"_s;
 
 const QStringList &placeNames()
 {
@@ -44,10 +49,73 @@ const QStringList &placeNames()
 
 } // namespace
 
-LabelDialog::LabelDialog(Database &db, qint64 trialId, const QString &trialCode, QWidget *parent)
-    : QDialog(parent), m_db(db), m_trialId(trialId), m_trialCode(trialCode)
+LabelSource plotLabels(Database &db, qint64 trialId, const QString &trialCode)
 {
-    setWindowTitle(trialId ? u"Labels for "_s + trialCode : u"Labels for %1 Plots from Search"_s.arg(db.subset().plots));
+    LabelSource source;
+    source.title = trialId ? u"Labels for "_s + trialCode : u"Labels for %1 Plots from Search"_s.arg(db.subset().plots);
+    source.name = trialCode;
+    source.orders = {u"Range, then pass"_s, u"Plot number"_s, u"Entry, then rep"_s};
+    source.load = [&db, trialId](int order) { return db.labelData(trialId, Database::PlotOrder(order)); };
+    return source;
+}
+
+LabelSource rowLabels(Database &db, const UserTable &table, const QList<qint64> &ids)
+{
+    LabelSource source;
+    source.title = (ids.size() == 1 ? u"Label for 1 Row of "_s : u"Labels for %1 Rows of "_s.arg(ids.size())) + table.name;
+    source.name = table.name;
+    static const QRegularExpression forbidden(u"[\\\\/:*?\"<>|]"_s);
+    source.name.replace(forbidden, u"_"_s);
+    source.table = table.name;
+    source.orders = {u"As in the table"_s};
+    QStringList names;
+    QList<int> shown; // the key columns, then the first others
+    for (const UserColumn &c : table.columns) {
+        names << c.name;
+        source.orders << u"By "_s + c.name;
+        if (c.key)
+            shown << int(names.size()) - 1;
+    }
+    for (int i = 0; i < names.size() && shown.size() < 4; ++i) {
+        if (!shown.contains(i))
+            shown << i;
+    }
+    source.standard.lines.clear();
+    for (qsizetype i = 0; i < std::min<qsizetype>(4, shown.size()); ++i) {
+        const QString field = u'{' + names[shown[i]] + u'}';
+        source.standard.lines << (i == 0 ? LabelLine{field, 11, true} : LabelLine{names[shown[i]] + u": "_s + field, 8});
+    }
+    source.standard.codeField = shown.isEmpty() ? QString() : names[shown[0]];
+    source.load = [&db, table, names, ids](int order) {
+        QHash<qint64, QVariantList> rows;
+        const QSet<qint64> wanted(ids.cbegin(), ids.cend());
+        db.userRows(table, [&](const QVariantList &row) {
+            if (wanted.contains(row[0].toLongLong()))
+                rows.insert(row[0].toLongLong(), row.sliced(1));
+        });
+        Table data;
+        data.columns = names;
+        for (const qint64 id : ids) {
+            if (rows.contains(id))
+                data.rows << rows[id];
+        }
+        if (order > 0) {
+            QCollator collator{QLocale(QLocale::English)}; // 2 before 10
+            collator.setNumericMode(true);
+            collator.setCaseSensitivity(Qt::CaseInsensitive);
+            std::stable_sort(data.rows.begin(), data.rows.end(), [&, c = order - 1](const QVariantList &a, const QVariantList &b) {
+                const bool numbers = a[c].typeId() != QMetaType::QString && b[c].typeId() != QMetaType::QString && a[c].isValid() && b[c].isValid();
+                return numbers ? a[c].toDouble() < b[c].toDouble() : collator.compare(cellText(a[c]), cellText(b[c])) < 0;
+            });
+        }
+        return data;
+    };
+    return source;
+}
+
+LabelDialog::LabelDialog(const LabelSource &source, QWidget *parent) : QDialog(parent), m_source(source)
+{
+    setWindowTitle(m_source.title);
     resize(1120, 760);
 
     m_delay = new QTimer(this);
@@ -84,7 +152,7 @@ LabelDialog::LabelDialog(Database &db, qint64 trialId, const QString &trialCode,
     m_design = new QComboBox;
     connect(m_design, &QComboBox::activated, this, [this] {
         const QString name = m_design->currentData().toString();
-        showDesign(name.isEmpty() ? LabelDesign::standard()
+        showDesign(name.isEmpty() ? m_source.standard
                                   : LabelDesign::fromJson(savedChoices(designGroup)[name].toObject()));
     });
     auto *saveDesignButton = new QPushButton(u"Save Design..."_s);
@@ -298,7 +366,9 @@ LabelDialog::LabelDialog(Database &db, qint64 trialId, const QString &trialCode,
     // Printing
     auto *printBox = new QGroupBox(u"Printing"_s);
     m_order = new QComboBox;
-    m_order->addItems({u"Range, then pass"_s, u"Plot number"_s, u"Entry, then rep"_s});
+    m_order->addItems(m_source.orders);
+    m_order->setMaxVisibleItems(25);
+    m_order->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     connect(m_order, &QComboBox::activated, this, [this] {
         loadData();
         changed();
@@ -361,17 +431,17 @@ LabelDialog::LabelDialog(Database &db, qint64 trialId, const QString &trialCode,
         button->setAutoDefault(false); // Enter in a number field should only accept the number
 
     loadData();
-    const QJsonObject last = savedChoices(lastGroup);
+    const QJsonObject last = m_source.table.isEmpty() ? savedChoices(lastGroup) : savedChoices(lastTableGroup)[m_source.table].toObject();
     listDesigns(last[u"name"_s].toString());
     showDesign(last.contains(u"design"_s) ? LabelDesign::fromJson(last[u"design"_s].toObject())
-                                          : LabelDesign::standard());
+                                          : m_source.standard);
 }
 
 void LabelDialog::loadData()
 {
     m_data = {};
     attempt(this, u"Label Error"_s, [this] {
-        m_data = m_db.labelData(m_trialId, Database::PlotOrder(m_order->currentIndex()));
+        m_data = m_source.load(m_order->currentIndex());
     });
 }
 
@@ -554,7 +624,7 @@ void LabelDialog::changed()
     const int skip = now.sheet ? m_skip->value() : 0;
     const qsizetype labels = m_data.rows.size() * m_copies->value();
     const qsizetype pages = (labels + skip + now.perPage() - 1) / now.perPage();
-    QString status = now.sheet ? u"%1 labels on %2 page(s)."_s.arg(labels).arg(pages) : u"%1 labels."_s.arg(labels);
+    QString status = now.sheet ? u"Labels: %1, pages: %2."_s.arg(labels).arg(pages) : u"Labels: %1."_s.arg(labels);
     if (const QStringList unknown = unknownFields(now, m_data.columns); !unknown.isEmpty())
         status += u" <b>Not known, so left blank: %1.</b>"_s.arg(unknown.join(u", "_s).toHtmlEscaped());
     if (!now.lines.isEmpty() && now.layout().text.height() * (now.metric ? 1 : 25.4) < 2)
@@ -591,7 +661,7 @@ void LabelDialog::updatePreview()
     }
     data.rows = data.rows.first(std::min<qsizetype>(data.rows.size(), d.perPage()));
     try {
-        const LabelFiles files(d, m_trialCode, data, m_folder.filePath(u"preview.pdf"_s), copies, skip);
+        const LabelFiles files(d, m_source.name, data, m_folder.filePath(u"preview.pdf"_s), copies, skip);
         for (const auto &[path, text] : {std::pair(files.script, files.scriptText), std::pair(files.data, files.dataText)}) {
             QFile file(path);
             if (!file.open(QIODevice::WriteOnly) || file.write(text) != text.size())
@@ -673,7 +743,7 @@ void LabelDialog::createLabels()
 {
     const QString folder = appSettings().value(u"labelFolder"_s).toString();
     QString pdf = QFileDialog::getSaveFileName(
-        this, u"Create Labels"_s, (folder.isEmpty() ? QString() : folder + u'/') + m_trialCode + u"_labels.pdf"_s,
+        this, u"Create Labels"_s, (folder.isEmpty() ? QString() : folder + u'/') + m_source.name + u"_labels.pdf"_s,
         u"PDF Files (*.pdf)"_s);
     if (pdf.isEmpty())
         return;
@@ -682,7 +752,7 @@ void LabelDialog::createLabels()
     const LabelDesign d = design();
     std::optional<LabelFiles> files;
     if (!attempt(this, u"Label Error"_s, [&] {
-            files.emplace(d, m_trialCode, m_data, pdf, m_copies->value(), d.sheet ? m_skip->value() : 0);
+            files.emplace(d, m_source.name, m_data, pdf, m_copies->value(), d.sheet ? m_skip->value() : 0);
         }))
         return;
     if (const QStringList old = files->changedFiles(); !old.isEmpty()
@@ -694,7 +764,14 @@ void LabelDialog::createLabels()
     if (!attempt(this, u"Label Error"_s, [&] { files->write(); }))
         return;
     appSettings().setValue(u"labelFolder"_s, QFileInfo(pdf).absolutePath());
-    saveChoices(lastGroup, {{u"name"_s, m_design->currentData().toString()}, {u"design"_s, d.toJson()}});
+    const QJsonObject used{{u"name"_s, m_design->currentData().toString()}, {u"design"_s, d.toJson()}};
+    if (m_source.table.isEmpty()) {
+        saveChoices(lastGroup, used);
+    } else {
+        QJsonObject tables = savedChoices(lastTableGroup);
+        tables.insert(m_source.table, used);
+        saveChoices(lastTableGroup, tables);
+    }
     QMessageBox box(QMessageBox::Information, u"Labels Created"_s,
                     u"Saved in %1:\n\n%2 (the labels)\n%3 (the Typst script)\n%4 (the data)\n\n"
                     u"To change something later, edit the script or the data, then run in that folder:\n"

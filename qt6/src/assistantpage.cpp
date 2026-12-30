@@ -2,6 +2,7 @@
 
 #include "aichooser.h"
 #include "askpanel.h"
+#include "datachooser.h"
 #include "trialchooser.h"
 #include "widgets.h"
 
@@ -27,12 +28,20 @@ using namespace Qt::StringLiterals;
 
 AssistantPage::AssistantPage(Database &db) : Page(db), m_client(new AiClient(this))
 {
-    m_trials = new TrialChooser(db, u"Trials to report on (Cmd/Ctrl-click for several):"_s);
-    connect(m_trials, &TrialChooser::changed, this, &AssistantPage::listTraits);
+    const bool generic = db.kind() == Database::Kind::Generic;
+    if (generic) {
+        m_data = new DataChooser(db, DataChooser::Values | DataChooser::Groups);
+        connect(m_data, &DataChooser::dataChanged, this, &Page::dataChosen);
+        connect(m_data, &DataChooser::rolesChanged, this, &Page::dataChosen);
+    } else {
+        m_trials = new TrialChooser(db, u"Trials to report on (Cmd/Ctrl-click for several):"_s);
+        connect(m_trials, &TrialChooser::changed, this, &AssistantPage::listTraits);
+    }
 
     m_chooser = new AiChooser;
     m_kind = new QComboBox;
-    for (const ReportKind &kind : reportKinds())
+    const QList<ReportKind> kinds = reportKinds(db.kind());
+    for (const ReportKind &kind : kinds)
         m_kind->addItem(kind.name);
     m_kind->addItem(u"My own request"_s);
     auto *top = new QHBoxLayout;
@@ -40,10 +49,10 @@ AssistantPage::AssistantPage(Database &db) : Page(db), m_client(new AiClient(thi
     top->addWidget(m_kind);
     top->addStretch();
 
-    m_request = new QPlainTextEdit(reportKinds()[0].request);
+    m_request = new QPlainTextEdit(kinds[0].request);
     m_request->setPlaceholderText(u"What should the report be about, and for whom?"_s);
-    connect(m_kind, &QComboBox::activated, this, [this](int i) {
-        m_request->setPlainText(i < reportKinds().size() ? reportKinds()[i].request : QString());
+    connect(m_kind, &QComboBox::activated, this, [this, kinds](int i) {
+        m_request->setPlainText(i < kinds.size() ? kinds[i].request : QString());
         m_request->setFocus();
     });
 
@@ -56,12 +65,20 @@ AssistantPage::AssistantPage(Database &db) : Page(db), m_client(new AiClient(thi
     m_tables = new QCheckBox(u"Add the result tables to the report"_s);
     m_tables->setChecked(true);
     auto *options = new QHBoxLayout;
-    options->addWidget(new QLabel(u"Best"_s));
+    options->addWidget(new QLabel(generic ? u"Groups shown, at most"_s : u"Best"_s));
     options->addWidget(m_lines);
-    options->addWidget(new QLabel(u"lines by"_s));
-    options->addWidget(m_order);
-    options->addSpacing(12);
-    options->addWidget(m_pedigrees);
+    if (generic) {
+        m_lines->setToolTip(u"Those with the highest means of the first checked column, and the five lowest"_s);
+        m_order->setParent(this);
+        m_order->hide();
+        m_pedigrees->setParent(this);
+        m_pedigrees->hide();
+    } else {
+        options->addWidget(new QLabel(u"lines by"_s));
+        options->addWidget(m_order);
+        options->addSpacing(12);
+        options->addWidget(m_pedigrees);
+    }
     options->addSpacing(12);
     options->addWidget(m_tables);
     options->addStretch();
@@ -110,10 +127,10 @@ AssistantPage::AssistantPage(Database &db) : Page(db), m_client(new AiClient(thi
     right->setStretchFactor(1, 1);
     right->setSizes({190, 560});
     auto *splitter = new QSplitter;
-    splitter->addWidget(m_trials);
+    splitter->addWidget(generic ? static_cast<QWidget *>(m_data) : m_trials);
     splitter->addWidget(right);
     splitter->setStretchFactor(1, 1);
-    splitter->setSizes({240, 1000});
+    splitter->setSizes({generic ? 300 : 240, 1000});
     auto *ask = new AskPanel(db, m_chooser);
     m_ask = ask;
     connect(ask, &AskPanel::searchRequested, this, &AssistantPage::searchRequested);
@@ -133,6 +150,10 @@ AssistantPage::AssistantPage(Database &db) : Page(db), m_client(new AiClient(thi
 void AssistantPage::refresh()
 {
     m_ask->refresh();
+    if (m_data) {
+        m_data->refresh();
+        return;
+    }
     m_trials->refresh();
     listTraits();
 }
@@ -151,9 +172,19 @@ void AssistantPage::listTraits()
     });
 }
 
-ReportScope AssistantPage::scope() const
+QString AssistantPage::results()
 {
-    return {m_trials->trials(), m_trials->subsetOnly(), m_order->currentData().toLongLong(), m_lines->value(), m_pedigrees->isChecked()};
+    if (m_data)
+        return tableReport(m_db, m_data->choice(), m_lines->value());
+    return reportResults(m_db, {m_trials->trials(), m_trials->subsetOnly(), m_order->currentData().toLongLong(), m_lines->value(), m_pedigrees->isChecked()});
+}
+
+QString AssistantPage::chosenName() const
+{
+    if (m_data)
+        return m_data->choice().table;
+    const qsizetype trials = m_trials->trials().size();
+    return trials == 1 ? m_trials->firstName() : u"%1 trials"_s.arg(trials);
 }
 
 void AssistantPage::showResults()
@@ -163,7 +194,7 @@ void AssistantPage::showResults()
     QGuiApplication::setOverrideCursor(Qt::WaitCursor);
     QString error;
     try {
-        m_results = reportResults(m_db, scope());
+        m_results = results();
     } catch (const Error &e) {
         error = e.message();
     }
@@ -173,7 +204,7 @@ void AssistantPage::showResults()
         return;
     }
     m_asked = m_request->toPlainText().trimmed();
-    const QString text = reportInstructions() + u"\n\n"_s + reportRequest(m_asked, m_results);
+    const QString text = reportInstructions(m_db.kind()) + u"\n\n"_s + reportRequest(m_asked, m_results);
     m_sent->setPlainText(text);
     m_size = text.size();
     m_message->setText(u"The request has about %1 tokens (word parts). Nothing has been sent."_s.arg(QLocale().toString(m_size / 3)));
@@ -193,12 +224,12 @@ void AssistantPage::write()
     if (m_results.isEmpty())
         return;
     m_below->setCurrentIndex(1);
-    const qsizetype trials = m_trials->trials().size();
     const AiService service = m_chooser->service(
-        AiChooser::Reports, u"Send the results of %1 to %2?"_s.arg(trials == 1 ? m_trials->firstName().replace(u'%', u' ') : u"%1 trials"_s.arg(trials), u"%1"_s),
-        u"This includes the names and means of lines, trial names and locations, but not the database. The tab What Is Sent shows all of it."_s);
+        AiChooser::Reports, u"Send the results of "_s + chosenName().replace(u'%', u' ') + u" to %1?"_s,
+        (m_data ? u"This includes the names of the table, columns and groups, and their means"_s : u"This includes the names and means of lines, trial names and locations"_s)
+            + u", but not the database. The tab What Is Sent shows all of it."_s);
     if (service.model.isEmpty()
-        || !attempt(this, u"Report"_s, [&] { m_client->chat(service, reportInstructions(), reportRequest(m_asked, m_results)); })
+        || !attempt(this, u"Report"_s, [&] { m_client->chat(service, reportInstructions(m_db.kind()), reportRequest(m_asked, m_results)); })
         || !m_client->isRunning())
         return;
     m_model = service.model;
@@ -279,7 +310,7 @@ void AssistantPage::showReport(const QString &markdown)
 
 void AssistantPage::saveReport()
 {
-    const QString path = saveDocument(this, *m_report->document(), m_trials->trials().size() == 1 ? m_trials->firstName() + u" report"_s : u"Report"_s);
+    const QString path = saveDocument(this, *m_report->document(), m_data || m_trials->trials().size() == 1 ? chosenName().replace(u'/', u'_') + u" report"_s : u"Report"_s);
     if (path.isEmpty())
         return;
     m_unsaved = false;

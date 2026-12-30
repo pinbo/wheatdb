@@ -1,5 +1,6 @@
 #include "rpage.h"
 
+#include "datachooser.h"
 #include "rrunner.h"
 #include "settings.h"
 #include "trialchooser.h"
@@ -26,13 +27,23 @@
 
 using namespace Qt::StringLiterals;
 
-static const QString savedGroup = u"rScripts"_s;
-
 RPage::RPage(Database &db) : Page(db)
 {
     m_runner = new RRunner(this);
-    m_trials = new TrialChooser(db, u"Trials to send to R (Cmd/Ctrl-click for several):"_s);
-    connect(m_trials, &TrialChooser::changed, this, &RPage::listTraits);
+    const bool generic = db.kind() == Database::Kind::Generic;
+    m_savedGroup = generic ? u"rTableScripts"_s : u"rScripts"_s; // they work with other data
+    if (generic) {
+        m_data = new DataChooser(db, DataChooser::Values | DataChooser::Groups);
+        for (const auto signal : {&DataChooser::dataChanged, &DataChooser::rolesChanged}) {
+            connect(m_data, signal, this, [this] {
+                listTraits();
+                emit dataChosen();
+            });
+        }
+    } else {
+        m_trials = new TrialChooser(db, u"Trials to send to R (Cmd/Ctrl-click for several):"_s);
+        connect(m_trials, &TrialChooser::changed, this, &RPage::listTraits);
+    }
 
     m_trait = new QComboBox;
     m_trait->setMinimumWidth(170);
@@ -44,7 +55,7 @@ RPage::RPage(Database &db) : Page(db)
     top->addWidget(m_scripts, 1);
     addButton(top, u"Save As..."_s, [this] { saveScript(); });
     m_delete = addButton(top, u"Delete"_s, [this] { deleteScript(); });
-    top->addWidget(new QLabel(u"Trait:"_s));
+    top->addWidget(new QLabel(generic ? u"Column:"_s : u"Trait:"_s));
     top->addWidget(m_trait);
 
     m_editor = new QPlainTextEdit;
@@ -53,7 +64,7 @@ RPage::RPage(Database &db) : Page(db)
     auto *actions = new QHBoxLayout;
     m_run = addButton(actions, u"Run in R"_s, [this] { run(); });
     const QKeySequence keys(Qt::CTRL | Qt::Key_Return);
-    m_run->setToolTip(u"Runs the script on the selected trials (%1)"_s.arg(keys.toString(QKeySequence::NativeText)));
+    m_run->setToolTip((generic ? u"Runs the script on the chosen rows (%1)"_s : u"Runs the script on the selected trials (%1)"_s).arg(keys.toString(QKeySequence::NativeText)));
     connect(new QShortcut(keys, this, nullptr, nullptr, Qt::WidgetWithChildrenShortcut), &QShortcut::activated, this, &RPage::run);
     m_stop = addButton(actions, u"Stop"_s, [this] { m_runner->stop(); });
     m_stop->setEnabled(false);
@@ -118,10 +129,10 @@ RPage::RPage(Database &db) : Page(db)
     right->addWidget(m_below);
     right->setSizes({300, 420});
     auto *splitter = new QSplitter;
-    splitter->addWidget(m_trials);
+    splitter->addWidget(generic ? static_cast<QWidget *>(m_data) : m_trials);
     splitter->addWidget(right);
     splitter->setStretchFactor(1, 1);
-    splitter->setSizes({240, 1000});
+    splitter->setSizes({generic ? 300 : 240, 1000});
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(splitter, 1);
 
@@ -139,7 +150,10 @@ RPage::RPage(Database &db) : Page(db)
 
 void RPage::refresh()
 {
-    m_trials->refresh();
+    if (m_data)
+        m_data->refresh();
+    else
+        m_trials->refresh();
     listTraits();
 }
 
@@ -148,6 +162,13 @@ void RPage::listTraits()
     attempt(this, u"Database Error"_s, [this] {
         const QVariant before = m_trait->currentData();
         m_trait->clear();
+        if (m_data) {
+            const QStringList checked = m_data->choice().values;
+            for (const QString &name : checked.isEmpty() ? m_data->numberColumns() : checked)
+                m_trait->addItem(name, name);
+            m_trait->setCurrentIndex(std::max(0, m_trait->findData(before)));
+            return;
+        }
         for (const Trait &t : m_db.measuredTraits(m_trials->trials(), m_trials->subsetOnly()))
             m_trait->addItem(t.name, t.code);
         m_trait->setCurrentIndex(std::max(0, m_trait->findData(before)));
@@ -157,9 +178,9 @@ void RPage::listTraits()
 void RPage::listScripts(const QString &current)
 {
     m_scripts->clear();
-    for (const RTemplate &t : rTemplates())
+    for (const RTemplate &t : rTemplates(m_db.kind()))
         m_scripts->addItem(t.name);
-    const QStringList saved = savedChoices(savedGroup).keys();
+    const QStringList saved = savedChoices(m_savedGroup).keys();
     if (!saved.isEmpty()) {
         m_scripts->insertSeparator(m_scripts->count());
         for (const QString &name : saved)
@@ -178,7 +199,7 @@ void RPage::loadScript()
     }
     attempt(this, u"Script Error"_s, [&] {
         const QString name = m_scripts->currentData().toString();
-        m_editor->setPlainText(name.isEmpty() ? rTemplateText(rTemplates()[index]) : savedChoices(savedGroup)[name].toString());
+        m_editor->setPlainText(name.isEmpty() ? rTemplateText(rTemplates(m_db.kind())[index]) : savedChoices(m_savedGroup)[name].toString());
     });
     m_loaded = m_editor->toPlainText();
     m_scriptIndex = index;
@@ -192,11 +213,11 @@ void RPage::saveScript()
                                                m_scripts->currentData().toString(), &ok).trimmed();
     if (!ok || name.isEmpty())
         return;
-    QJsonObject saved = savedChoices(savedGroup);
+    QJsonObject saved = savedChoices(m_savedGroup);
     if (saved.contains(name) && !confirm(u"Save Script"_s, u"Replace your script \"%1\"?"_s.arg(name)))
         return;
     saved.insert(name, m_editor->toPlainText());
-    saveChoices(savedGroup, saved);
+    saveChoices(m_savedGroup, saved);
     m_loaded = m_editor->toPlainText();
     listScripts(name);
     m_scriptIndex = m_scripts->currentIndex();
@@ -208,9 +229,9 @@ void RPage::deleteScript()
     const QString name = m_scripts->currentData().toString();
     if (name.isEmpty() || !confirm(u"Delete Script"_s, u"Delete your script \"%1\"?"_s.arg(name)))
         return;
-    QJsonObject saved = savedChoices(savedGroup);
+    QJsonObject saved = savedChoices(m_savedGroup);
     saved.remove(name);
-    saveChoices(savedGroup, saved);
+    saveChoices(m_savedGroup, saved);
     m_scriptIndex = -1;
     listScripts({});
     loadScript();
@@ -226,7 +247,7 @@ void RPage::run()
     showPlot(0);
     m_time.start();
     if (!attempt(this, u"R"_s, [this] {
-            m_runner->start(m_db, m_trials->trials(), m_trials->subsetOnly(), m_trait->currentData().toString(), m_editor->toPlainText());
+            m_runner->start(input(), m_editor->toPlainText());
         }))
         return;
     m_run->setEnabled(false);
@@ -301,18 +322,22 @@ bool RPage::eventFilter(QObject *object, QEvent *event)
     return Page::eventFilter(object, event);
 }
 
+RInput RPage::input() const
+{
+    const QString chosen = m_trait->currentData().toString();
+    return m_data ? tableInput(m_db, m_data->choice(), chosen) : plotInput(m_db, m_trials->trials(), m_trials->subsetOnly(), chosen);
+}
+
 void RPage::openInRStudio()
 {
-    if (m_trials->trials().isEmpty()) {
-        QMessageBox::information(this, u"Open in RStudio"_s, u"Select one or more trials first."_s);
+    if (!attempt(this, u"Open in RStudio"_s, [this] { input(); }))
         return;
-    }
     const QString parent = QFileDialog::getExistingDirectory(this, u"Folder for the R Project"_s, QDir::homePath());
     if (parent.isEmpty())
         return;
     QString folder;
     if (!attempt(this, u"R Project"_s, [&] {
-            QString name = m_trials->trials().size() == 1 ? m_trials->firstName() : u"trials"_s;
+            QString name = m_data ? m_data->choice().table : m_trials->trials().size() == 1 ? m_trials->firstName() : u"trials"_s;
             for (QChar &c : name) {
                 if (!c.isLetterOrNumber() && c != u'-' && c != u'_')
                     c = u'_';
@@ -326,8 +351,7 @@ void RPage::openInRStudio()
             if (!dir.mkdir(free))
                 throw Error(u"Cannot make a folder in:\n"_s + parent);
             folder = dir.filePath(free);
-            RRunner::write(m_db, folder, m_trials->trials(), m_trials->subsetOnly(), m_trait->currentData().toString(),
-                           m_editor->toPlainText());
+            RRunner::write(folder, input(), m_editor->toPlainText());
             QFile project(folder + u'/' + free + u".Rproj"_s);
             if (!project.open(QIODevice::WriteOnly) || project.write("Version: 1.0\n\nEncoding: UTF-8\n") < 0)
                 throw Error(project.errorString());

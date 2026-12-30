@@ -40,16 +40,25 @@ ProblemsDialog::ProblemsDialog(const QList<ImportProblem> &problems, const QStri
     auto *intro = new QLabel(text.join(u' '));
     intro->setWordWrap(true);
 
+    const bool plots = std::any_of(problems.cbegin(), problems.cend(), [](const ImportProblem &p) { return !p.plot.isEmpty(); });
+    QStringList headers{u"Kind"_s, u"Row"_s, u"Plot"_s, u"Column"_s, u"Problem"_s};
+    QList<int> widths{80, 65, 210, 230};
+    if (!plots) {
+        headers.removeAt(2);
+        widths.removeAt(2);
+    }
     QList<QVariantList> rows;
     for (const bool first : {true, false}) {
         for (const ImportProblem &p : problems) {
-            if (p.mustFix == first)
-                rows << QVariantList{rows.size() + 1, first ? u"Must fix"_s : u"Look at"_s, p.row > 0 ? QVariant(p.row) : QVariant(), p.plot, p.column, p.problem};
+            if (p.mustFix != first)
+                continue;
+            rows << QVariantList{rows.size() + 1, first ? u"Must fix"_s : u"Look at"_s, p.row > 0 ? QVariant(p.row) : QVariant(), p.plot, p.column, p.problem};
+            if (!plots)
+                rows.last().removeAt(3); // after the number of the line
         }
     }
     auto *table = new DataTable;
-    table->setRows({u"Kind"_s, u"Row"_s, u"Plot"_s, u"Column"_s, u"Problem"_s}, rows);
-    const QList<int> widths{80, 65, 210, 230};
+    table->setRows(headers, rows);
     for (int c = 0; c < widths.size(); ++c)
         table->setColumnWidth(c, widths[c]);
     table->horizontalHeader()->setStretchLastSection(true);

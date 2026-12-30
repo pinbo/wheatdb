@@ -3,6 +3,8 @@
 #include "filter.h"
 #include "settings.h"
 
+#include <QVBoxLayout>
+#include <QScrollArea>
 #include <QMimeData>
 #include <QDropEvent>
 #include <QFileInfo>
@@ -813,8 +815,21 @@ FormDialog::FormDialog(const QString &title, const QList<Field> &fields, QWidget
 {
     setWindowTitle(title);
     setMinimumWidth(460);
-    auto *layout = new QFormLayout(this);
+    auto *outer = new QVBoxLayout(this);
+    auto *form = new QWidget;
+    auto *layout = new QFormLayout(form);
+    layout->setContentsMargins(0, 0, 0, 0);
     layout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    if (fields.size() > 16) { // more than fits on the screen
+        auto *scroll = new QScrollArea;
+        scroll->setWidget(form);
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        outer->addWidget(scroll, 1);
+        resize(560, 640);
+    } else {
+        outer->addWidget(form);
+    }
     if (!hint.isEmpty()) {
         auto *label = new QLabel(hint);
         label->setWordWrap(true);
@@ -846,12 +861,21 @@ FormDialog::FormDialog(const QString &title, const QList<Field> &fields, QWidget
             editor = edit;
         }
         m_editors << editor;
-        layout->addRow(field.label + (field.required ? u" *:"_s : u":"_s), editor);
+        auto *label = new QLabel(field.label + (field.required ? u" *:"_s : u":"_s));
+        label->setTextFormat(Qt::PlainText);
+        if (fields.size() > 16) { // names from files can be long
+            label->setWordWrap(true);
+            label->setFixedWidth(220);
+        }
+        label->setBuddy(editor);
+        layout->addRow(label, editor);
+        if (auto *edit = qobject_cast<QLineEdit *>(editor))
+            edit->setCursorPosition(0);
     }
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, this, &FormDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    layout->addRow(buttons);
+    outer->addWidget(buttons);
 }
 
 void FormDialog::accept()

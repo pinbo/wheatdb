@@ -26,6 +26,7 @@ public:
 
 signals:
     void changed(); // data was modified, other pages must reload
+    void dataChosen(); // other data of a generic database was chosen, for all tabs that work with it
 
 protected:
     QPushButton *addButton(QHBoxLayout *row, const QString &text, const std::function<void()> &action);

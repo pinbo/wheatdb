@@ -6,6 +6,8 @@
 #include <QDialog>
 #include <QTemporaryDir>
 
+#include <functional>
+
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
@@ -17,12 +19,24 @@ class QSpinBox;
 class QTableWidget;
 class QTimer;
 
-// Size and content of the labels of a trial, with a preview made by Typst.
+// What the labels are made of.
+struct LabelSource {
+    QString title; // of the window
+    QString name;  // for the file
+    QStringList orders;
+    std::function<Table(int)> load; // in the order with this number
+    LabelDesign standard = LabelDesign::standard();
+    QString table = {}; // the last design is remembered for each table, and for all plots
+};
+// With a trial id of 0, for the plots of the subset.
+LabelSource plotLabels(Database &db, qint64 trialId, const QString &trialCode);
+LabelSource rowLabels(Database &db, const UserTable &table, const QList<qint64> &ids); // in this order
+
+// Size and content of labels, with a preview made by Typst.
 class LabelDialog : public QDialog {
     Q_OBJECT
 public:
-    // With a trial id of 0, labels are made for the plots of the subset.
-    LabelDialog(Database &db, qint64 trialId, const QString &trialCode, QWidget *parent);
+    LabelDialog(const LabelSource &source, QWidget *parent);
 
 private:
     void showDesign(const LabelDesign &design);
@@ -39,9 +53,7 @@ private:
     void deleteDesign();
     void createLabels();
 
-    Database &m_db;
-    qint64 m_trialId;
-    QString m_trialCode;
+    LabelSource m_source;
     Table m_data;
     bool m_loading = false; // while a design is put on screen
     QString m_sizeName;

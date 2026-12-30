@@ -23,7 +23,7 @@ public:
     };
     static constexpr int mostRounds = 12; // of look-ups for one question
 
-    explicit Assistant(const QString &databasePath, QObject *parent = nullptr);
+    explicit Assistant(const QString &databasePath, QObject *parent = nullptr, Database::Kind kind = Database::Kind::Breeding);
     ~Assistant() override;
     void ask(const AiService &service, const QString &question);
     void stop();
@@ -34,7 +34,7 @@ public:
     const QList<Step> &steps() const { return m_steps; } // of the whole conversation
     QString text() const { return m_client->text(); }    // of the answer so far
     QStringList warnings() const { return m_warnings; }  // about the last answer
-    static QString instructions();
+    static QString instructions(Database::Kind kind = Database::Kind::Breeding);
     // Reads all rows of a step again and writes them to a file. Emits saved().
     void saveRows(const Step &step, const QString &path);
 
@@ -53,6 +53,7 @@ private:
     void finish(const QString &error);
 
     QString m_path;
+    Database::Kind m_kind;
     AiClient *m_client;
     AiService m_service;
     QJsonArray m_messages, m_tools;

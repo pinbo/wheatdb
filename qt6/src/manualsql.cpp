@@ -201,9 +201,15 @@ Database::ManualRun Database::runManually(const QString &script, const KeepGoing
                 if (!keep(result))
                     throw Undone{};
             }
+            if (!result.structure.isEmpty())
+                forgetImport(); // its record may no longer fit
             log(u"SQL"_s, u"%1 rows changed"_s.arg(result.changedRows), statements.join(u";\n"_s).left(2000));
         });
         result.kept = true;
+        if (m_kind == Kind::Generic) {
+            chooseRows({}, {}); // rows with the same numbers may be others now
+            forgetLostPictures();
+        }
     } catch (const Undone &) {
     }
     return result;

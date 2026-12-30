@@ -106,7 +106,7 @@ SearchPage::SearchPage(Database &db) : Page(db)
     });
     addButton(actions, u"Labels..."_s, [this] {
         if (makeSubset())
-            LabelDialog(m_db, 0, u"search"_s, this).exec();
+            LabelDialog(plotLabels(m_db, 0, u"search"_s), this).exec();
     });
     addButton(actions, u"New Trial..."_s, [this] {
         withLines([this](const QList<qint64> &ids) { emit newTrialRequested(ids); });

@@ -22,7 +22,7 @@ struct LookupResult {
     Search search; // to repeat it in the Search tab
 };
 
-QJsonArray lookupTools(); // descriptions for the model
+QJsonArray lookupTools(Database::Kind kind = Database::Kind::Breeding); // descriptions for the model
 // What is in the database, for the start of a conversation.
 QString lookupOverview(Database &db);
 // Runs one of the tools. Throws an Error that also tells the model what to do better. With all, every row of

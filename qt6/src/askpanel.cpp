@@ -51,7 +51,19 @@ Ask about your lines and trials, for example:
 The assistant looks things up in the database and shows on the right what it found. It cannot change anything.
 )"_s;
 
-AskPanel::AskPanel(Database &db, AiChooser *chooser) : Page(db), m_chooser(chooser), m_assistant(new Assistant(db.path(), this))
+static const QString tableExamples = uR"(
+Ask about your tables, for example:
+
+- What is in this database?
+- Which varieties had the highest yield in 2023, and are the differences significant?
+- Does the treatment matter, and does it depend on the site?
+- Get all rows from Davis with a height above 90.
+- Which measurements go together with protein?
+
+The assistant looks things up in the database and shows on the right what it found. It cannot change anything.
+)"_s;
+
+AskPanel::AskPanel(Database &db, AiChooser *chooser) : Page(db), m_chooser(chooser), m_assistant(new Assistant(db.path(), this, db.kind()))
 {
     m_conversation = new QTextBrowser;
     m_conversation->setOpenLinks(false); // of web pages the model may have made up
@@ -89,8 +101,12 @@ AskPanel::AskPanel(Database &db, AiChooser *chooser) : Page(db), m_chooser(choos
     m_list = new QListWidget;
     connect(m_list, &QListWidget::currentRowChanged, this, &AskPanel::showStep);
     m_table = new DataTable;
-    m_table->setToolTip(u"Double-click a row to see the profile of its line"_s);
-    connect(m_table, &QTableWidget::cellDoubleClicked, this, [this](int row) {
+    const bool generic = db.kind() == Database::Kind::Generic;
+    if (!generic)
+        m_table->setToolTip(u"Double-click a row to see the profile of its line"_s);
+    connect(m_table, &QTableWidget::cellDoubleClicked, this, [this, generic](int row) {
+        if (generic)
+            return;
         const int column = lineColumn(m_table->property("columns").toStringList());
         const QTableWidgetItem *item = column < 0 ? nullptr : m_table->item(row, column);
         qint64 id = 0;
@@ -107,6 +123,7 @@ AskPanel::AskPanel(Database &db, AiChooser *chooser) : Page(db), m_chooser(choos
     tableActions->addStretch();
     m_toSearch = addButton(tableActions, u"Open in Search"_s, [this] { openInSearch(); });
     m_toSearch->setToolTip(u"Finds the same in the Search tab, to analyze it, make charts and labels or start a trial"_s);
+    m_toSearch->setVisible(!generic);
     m_export = addButton(tableActions, u"Export CSV..."_s, [this] { exportTable(); });
     tableLayout->addLayout(tableActions);
     m_views = new QTabWidget;
@@ -178,8 +195,9 @@ void AskPanel::ask()
     if (m_assistant->isRunning() || question.isEmpty())
         return;
     const AiService service = m_chooser->service(AiChooser::Questions, u"Let the AI at %1 look things up in this database?"_s,
-        u"To answer questions, it gets whatever it looks up: names, pedigrees, trial results, markers, notes and other records. It cannot change "
-        u"anything, and does not get the file. Everything it got is listed beside the answers."_s);
+        (m_db.kind() == Database::Kind::Generic ? u"To answer questions, it gets the names of tables and columns, and whatever rows and results it looks up"_s
+                                                : u"To answer questions, it gets whatever it looks up: names, pedigrees, trial results, markers, notes and other records"_s)
+            + u". It cannot change anything, and does not get the file. Everything it got is listed beside the answers."_s);
     if (service.model.isEmpty())
         return;
     m_asked = question;
@@ -206,7 +224,7 @@ void AskPanel::showConversation(const QString &answer)
     QString text = m_markdown;
     if (!m_asked.isEmpty())
         text += u"### "_s + plainInMarkdown(m_asked) + u"\n\n"_s + answer;
-    setMarkdown(m_conversation, text.isEmpty() ? examples : text);
+    setMarkdown(m_conversation, !text.isEmpty() ? text : m_db.kind() == Database::Kind::Generic ? tableExamples : examples);
     bar->setValue(atEnd ? bar->maximum() : position);
 }
 

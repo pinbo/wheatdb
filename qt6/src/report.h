@@ -13,12 +13,14 @@ struct ReportScope {
 
 // The results as text with tables (Markdown).
 QString reportResults(Database &db, const ReportScope &scope);
+// The same for a table of a generic database, with at most this many of the highest groups.
+QString tableReport(Database &db, const DataChoice &choice, int most);
 
 struct ReportKind {
     QString name, request;
 };
-const QList<ReportKind> &reportKinds(); // to start from
-QString reportInstructions();           // for the AI, the same for all reports
+const QList<ReportKind> &reportKinds(Database::Kind kind = Database::Kind::Breeding); // to start from
+QString reportInstructions(Database::Kind kind = Database::Kind::Breeding); // for the AI, the same for all reports
 QString reportRequest(const QString &request, const QString &results);
 
 // Numbers in the text that are neither in the results nor in the request, even when rounded. Small whole

@@ -10,9 +10,11 @@
 class DataTable;
 class GermplasmPage;
 class Page;
+class QAction;
 class QLabel;
 class QMenu;
 class QTabWidget;
+class TablesPage;
 class TrialsPage;
 
 class MainWindow : public QMainWindow {
@@ -23,6 +25,8 @@ public:
 private:
     void createMenus();
     void buildPages();
+    void addPages(const QList<std::pair<Page *, QString>> &pages, Page *updatesItself = nullptr);
+    QString tabOrderKey() const; // each kind of database has its own tabs
     void refreshCurrent();
     QList<DataTable *> currentTables() const;
     QStringList tabNames() const; // in the order shown
@@ -45,5 +49,8 @@ private:
     QStringList m_standardOrder;
     GermplasmPage *m_germplasm = nullptr;
     TrialsPage *m_trials = nullptr;
+    TablesPage *m_tables = nullptr;      // of a generic database
+    QList<QAction *> m_breedingActions; // not used in a generic database
+    QAction *m_importFile = nullptr;    // only used there
     QSet<Page *> m_stale; // pages to reload when they are next shown
 };

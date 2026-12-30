@@ -12,15 +12,26 @@ QSettings appSettings()
 
 QStringList recentDatabases()
 {
-    return appSettings().value(u"recentDatabases"_s).toStringList();
+    // Versions before 0.3 only know the second list. It has no generic databases, because they would add their own
+    // tables to the one that was opened last.
+    QStringList recent = appSettings().value(u"recentFiles"_s).toStringList();
+    for (const QString &path : appSettings().value(u"recentDatabases"_s).toStringList()) {
+        if (!recent.contains(path))
+            recent << path;
+    }
+    return recent;
 }
 
-void rememberDatabase(const QString &path)
+void rememberDatabase(const QString &path, bool generic)
 {
-    QStringList recent = recentDatabases();
-    recent.removeAll(path);
-    recent.prepend(path);
-    appSettings().setValue(u"recentDatabases"_s, recent.first(std::min<qsizetype>(8, recent.size())));
+    const auto store = [&path](const QString &key, QStringList recent) {
+        recent.removeAll(path);
+        recent.prepend(path);
+        appSettings().setValue(key, recent.first(std::min<qsizetype>(8, recent.size())));
+    };
+    store(u"recentFiles"_s, recentDatabases());
+    if (!generic)
+        store(u"recentDatabases"_s, appSettings().value(u"recentDatabases"_s).toStringList());
 }
 
 QStringList inSavedOrder(const QStringList &standard, const QStringList &saved)

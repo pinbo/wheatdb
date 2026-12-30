@@ -889,7 +889,7 @@ void TrialsPage::deleteTrial()
 void TrialsPage::printLabels()
 {
     if (trialId())
-        LabelDialog(m_db, trialId(), trialCode(), this).exec();
+        LabelDialog(plotLabels(m_db, trialId(), trialCode()), this).exec();
 }
 
 void TrialsPage::exportFieldBook()

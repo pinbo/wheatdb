@@ -1,23 +1,15 @@
 #include "chartspage.h"
 
+#include "chartpanel.h"
 #include "trialchooser.h"
 #include "widgets.h"
 
-#include <QApplication>
 #include <QCheckBox>
-#include <QClipboard>
 #include <QComboBox>
-#include <QFileDialog>
 #include <QFormLayout>
-#include <QHBoxLayout>
-#include <QLabel>
-#include <QPushButton>
-#include <QScrollArea>
-#include <QSet>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSplitter>
-#include <QStackedWidget>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -32,16 +24,6 @@ constexpr qsizetype mostBoxes = 400, mostPanels = 12, mostTraits = 15;
 QString traitName(const Trait &t)
 {
     return t.unit.isEmpty() ? t.name : u"%1 (%2)"_s.arg(t.name, t.unit);
-}
-
-QString number(double v)
-{
-    return QString::number(v, 'g', std::abs(v) >= 1000 ? 6 : 4);
-}
-
-QString pText(double p)
-{
-    return p < 0.0001 ? u"P < 0.0001"_s : u"P = "_s + QString::number(p, 'f', 4);
 }
 
 QString recordText(const ChartRecord &r)
@@ -117,48 +99,15 @@ ChartsPage::ChartsPage(Database &db) : Page(db)
     leftLayout->addWidget(m_trials, 1);
     leftLayout->addWidget(options);
 
-    m_view = new ChartView;
-    m_scroll = new QScrollArea;
-    m_scroll->setWidget(m_view);
-    m_scroll->setWidgetResizable(true);
-    m_table = new DataTable(u"chart_data"_s);
-    m_stack = new QStackedWidget;
-    m_stack->addWidget(m_scroll);
-    m_stack->addWidget(m_table);
+    m_panel = new ChartPanel(db);
     auto *splitter = new QSplitter;
     splitter->addWidget(left);
-    splitter->addWidget(m_stack);
+    splitter->addWidget(m_panel);
     splitter->setStretchFactor(1, 1);
     splitter->setSizes({290, 1000});
 
-    m_notes = new QLabel;
-    m_notes->setWordWrap(true);
-    auto *actions = new QHBoxLayout;
-    auto *data = new QCheckBox(u"Show the data as a table"_s);
-    QLabel *count = countLabel(m_table);
-    count->hide();
-    connect(data, &QCheckBox::toggled, this, [this, count](bool on) {
-        count->setVisible(on);
-        if (on)
-            showData();
-        m_stack->setCurrentIndex(on ? 1 : 0);
-    });
-    actions->addWidget(data);
-    actions->addWidget(count);
-    actions->addStretch();
-    addButton(actions, u"Copy Picture"_s, [this] {
-        if (!m_view->isEmpty())
-            QApplication::clipboard()->setImage(m_view->image(2));
-    });
-    addButton(actions, u"Save Picture..."_s, [this] { exportPicture(); });
-    addButton(actions, u"Export Data..."_s, [this] {
-        showData();
-        m_table->exportCsv(u"chart_data.csv"_s);
-    });
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(splitter, 1);
-    layout->addWidget(m_notes);
-    layout->addLayout(actions);
     updateOptions();
 }
 
@@ -327,6 +276,7 @@ Chart ChartsPage::makeChart(QStringList *notes)
     *notes << m_trials->subsetNotes();
     const QString unit = means ? u"line means"_s : u"plots"_s;
     chart.type = type();
+    chart.groupTitle = chart.type == Chart::Ranking ? u"Line"_s : chart.type == Chart::Matrix ? u"Trait"_s : by != GroupBy::None ? m_group->currentText() : QString();
     if (outliers > 0)
         *notes << u"%1 value(s) marked as outliers are left out."_s.arg(outliers);
     if (means)
@@ -356,9 +306,9 @@ Chart ChartsPage::makeChart(QStringList *notes)
         }
     };
     chart.describe = [records, x, y, scatter = chart.type == Chart::Scatter](const Chart::Mark &m) {
-        QString s = recordText(records[m.record]) + u"\n%1: %2"_s.arg(y.name, number(m.y));
+        QString s = recordText(records[m.record]) + u"\n%1: %2"_s.arg(y.name, chartNumber(m.y));
         if (scatter)
-            s += u"\n%1: %2"_s.arg(x.name, number(m.x));
+            s += u"\n%1: %2"_s.arg(x.name, chartNumber(m.x));
         return s;
     };
     const auto byName = [&] {
@@ -381,18 +331,7 @@ Chart ChartsPage::makeChart(QStringList *notes)
         chart.yTitle = traitName(y);
         chart.showPoints = m_points->isChecked();
         chart.groups = byName();
-        if (const int order = m_order->currentIndex(); order > 0) {
-            QHash<QString, double> medians;
-            for (const auto &g : std::as_const(chart.groups)) {
-                QList<double> values;
-                for (const auto &m : g.marks)
-                    values << m.y;
-                medians.insert(g.name, boxStats(values).median);
-            }
-            std::stable_sort(chart.groups.begin(), chart.groups.end(), [&](const auto &a, const auto &b) {
-                return order == 1 ? medians[a.name] > medians[b.name] : medians[a.name] < medians[b.name];
-            });
-        }
+        orderByMedian(chart.groups, m_order->currentIndex());
         if (chart.groups.size() > mostBoxes) {
             *notes << u"Only the first %1 of %2 groups are drawn. Select fewer trials to see the others."_s
                           .arg(mostBoxes).arg(chart.groups.size());
@@ -426,27 +365,21 @@ Chart ChartsPage::makeChart(QStringList *notes)
         chart.subtitle = u"%1, %2 %3"_s.arg(where).arg(xs.size()).arg(unit);
         if (!std::isnan(chart.trend.r))
             chart.subtitle += u".  r = %1, %2.  Slope %3 per unit"_s
-                                  .arg(QString::number(chart.trend.r, 'f', 2), pText(chart.trend.p), number(chart.trend.slope));
+                                  .arg(QString::number(chart.trend.r, 'f', 2), pText(chart.trend.p), chartNumber(chart.trend.slope));
         chart.showTrend = m_trend->isChecked();
+        chart.dataHeaders = {u"Trial"_s, u"Plot"_s, u"Line"_s, u"Check"_s, chart.xTitle, chart.yTitle};
+        chart.dataRows = [records, x, y](const RowSink &sink) {
+            qint64 number = 0;
+            for (const ChartRecord &r : records) {
+                const double *a = r.values.find(x.id), *b = r.values.find(y.id);
+                if (a && b)
+                    sink({++number, r.trial, r.plot, r.line, r.check ? u"check"_s : QString(), *a, *b});
+            }
+        };
         chart.labels = Chart::Labels(m_labels->currentData().toInt());
         chart.groups = byName();
-        // Three colors can be told apart safely. The largest groups get them.
-        if (chart.groups.size() > 3) {
-            QList<Chart::Group> bySize = chart.groups;
-            std::stable_sort(bySize.begin(), bySize.end(),
-                             [](const auto &a, const auto &b) { return a.marks.size() > b.marks.size(); });
-            QSet<QString> large{bySize[0].name, bySize[1].name, bySize[2].name};
-            QList<Chart::Group> kept;
-            Chart::Group other{u"%1 other groups"_s.arg(chart.groups.size() - 3), {}, false};
-            for (const auto &g : std::as_const(chart.groups)) {
-                if (large.contains(g.name))
-                    kept << g;
-                else
-                    other.marks << g.marks;
-            }
-            chart.groups = kept << other;
+        if (keepThreeGroups(chart.groups))
             *notes << u"The three largest groups are colored. Point at a dot to see its plot."_s;
-        }
         if (!means && trialCount > 1)
             *notes << u"Differences between trials can create or hide a correlation. Compare with one trial, or with line means."_s;
         if (!means)
@@ -475,7 +408,7 @@ Chart ChartsPage::makeChart(QStringList *notes)
         for (qsizetype i = 0; i < marks.size(); ++i) {
             sum += marks[i].x;
             marks[i].details = u"%1%2\n%3: %4\nRank %5 of %6"_s.arg(marks[i].name, marks[i].check ? u" (check)"_s : QString(), y.name,
-                                                                  number(marks[i].x)).arg(i + 1).arg(marks.size());
+                                                                  chartNumber(marks[i].x)).arg(i + 1).arg(marks.size());
             if (i < limit || marks[i].check)
                 shown.marks << marks[i];
         }
@@ -489,7 +422,7 @@ Chart ChartsPage::makeChart(QStringList *notes)
                              .arg(marks.size()).arg(trialCount > 1 ? u" and trials"_s : QString());
         for (qsizetype t = 0; t < m_analysis.traits.size(); ++t) {
             if (m_analysis.traits[t].id == y.id && !std::isnan(m_analysis.fits[t].lsd))
-                chart.subtitle += u".  LSD 0.05 = "_s + number(m_analysis.fits[t].lsd);
+                chart.subtitle += u".  LSD 0.05 = "_s + chartNumber(m_analysis.fits[t].lsd);
         }
         chart.xTitle = traitName(y);
         chart.groups = {shown};
@@ -534,93 +467,5 @@ void ChartsPage::draw()
     Chart chart;
     if (!attempt(this, u"Chart Error"_s, [&] { chart = makeChart(&notes); }))
         return;
-    m_chart = chart;
-    m_view->setChart(chart);
-    m_tableFilled = false;
-    if (m_stack->currentIndex() == 1)
-        showData();
-    m_notes->setText(notes.join(u'\n'));
-}
-
-void ChartsPage::showData()
-{
-    if (m_tableFilled)
-        return;
-    m_tableFilled = true;
-    const Chart &chart = m_chart;
-    QStringList headers;
-    Rows rows;
-    qint64 id = 0;
-    if (chart.type == Chart::Box) {
-        headers = {m_group->currentData().toInt() ? m_group->currentText() : u"Group"_s, u"Values"_s, u"Mean"_s, u"Lower Whisker"_s,
-                   u"Quartile 1"_s, u"Median"_s, u"Quartile 3"_s, u"Upper Whisker"_s, u"Beyond Whiskers"_s};
-        for (const auto &g : chart.groups) {
-            QList<double> values;
-            for (const auto &m : g.marks)
-                values << m.y;
-            const BoxStats s = boxStats(values);
-            rows << QVariantList{++id, g.name.isEmpty() ? u"All"_s : g.name, s.count, number(s.mean), number(s.low),
-                                 number(s.q1), number(s.median), number(s.q3), number(s.high), s.outside.size()};
-        }
-    } else if (chart.type == Chart::Histogram) {
-        headers = {u"From"_s, u"To"_s};
-        QList<QList<int>> counts;
-        for (const auto &g : chart.groups) {
-            headers << (g.name.isEmpty() ? chart.yTitle : g.name);
-            QList<int> n(chart.bins.count, 0);
-            for (const auto &m : g.marks)
-                ++n[chart.bins.of(m.x)];
-            counts << n;
-        }
-        for (int b = 0; b < chart.bins.count; ++b) {
-            const double from = chart.bins.start + b * chart.bins.width;
-            QVariantList row{++id, number(from), number(from + chart.bins.width)};
-            for (const auto &n : std::as_const(counts))
-                row << n[b];
-            rows << row;
-        }
-    } else if (chart.type == Chart::Scatter) {
-        const Trait x = trait(m_xTrait), y = trait(m_trait);
-        headers = {u"Trial"_s, u"Plot"_s, u"Line"_s, u"Check"_s, chart.xTitle, chart.yTitle};
-        const QList<ChartRecord> records = useMeans() ? m_means : m_plots;
-        m_table->setSource(headers, [records, x, y](const RowSink &sink) {
-            qint64 number = 0;
-            for (const ChartRecord &r : records) {
-                const double *a = r.values.find(x.id), *b = r.values.find(y.id);
-                if (a && b)
-                    sink({++number, r.trial, r.plot, r.line, r.check ? u"check"_s : QString(), *a, *b});
-            }
-        });
-        return;
-    } else if (chart.type == Chart::Ranking) {
-        headers = {u"Line"_s, u"Check"_s, chart.xTitle};
-        for (const auto &m : chart.groups[0].marks)
-            rows << QVariantList{++id, m.name, m.check ? u"check"_s : QString(), number(m.x)};
-    } else if (chart.type == Chart::Matrix) {
-        headers = {u"Trait 1"_s, u"Trait 2"_s, u"r"_s, u"n"_s, u"P"_s};
-        for (qsizetype i = 0; i < chart.names.size(); ++i) {
-            for (qsizetype j = 0; j < i; ++j) {
-                const Trend &t = chart.matrix[i][j];
-                const bool known = !std::isnan(t.r);
-                rows << QVariantList{++id, chart.names[i], chart.names[j], known ? QVariant(QString::number(t.r, 'f', 3)) : QVariant(),
-                                     t.count, known ? QVariant(QString::number(t.p, 'g', 3)) : QVariant()};
-            }
-        }
-    }
-    m_table->setRows(headers, rows);
-}
-
-void ChartsPage::exportPicture()
-{
-    if (m_view->isEmpty())
-        return;
-    QString filter;
-    QString path = QFileDialog::getSaveFileName(this, u"Save Picture"_s, u"chart.png"_s,
-                                                u"PNG Image (*.png);;PDF (*.pdf)"_s, &filter);
-    if (path.isEmpty())
-        return;
-    if (!path.endsWith(".png"_L1, Qt::CaseInsensitive) && !path.endsWith(".pdf"_L1, Qt::CaseInsensitive))
-        path += filter.startsWith("PDF"_L1) ? u".pdf"_s : u".png"_s;
-    if (attempt(this, u"Export Error"_s, [&] { m_view->save(path); }))
-        showResult(this, u"Picture Saved"_s, u"Saved to:\n"_s + path);
+    m_panel->setChart(chart, notes);
 }

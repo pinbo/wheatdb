@@ -17,7 +17,7 @@ class QScrollArea;
 class PicturesDialog : public QDialog {
     Q_OBJECT
 public:
-    PicturesDialog(Database &db, PictureOf kind, qint64 id, const QString &name, QWidget *parent);
+    PicturesDialog(Database &db, PictureOf kind, qint64 id, const QString &name, QWidget *parent, const QString &table = {});
     ~PicturesDialog() override;
     bool changed() const { return m_changed; }
     void add(const QStringList &files);
@@ -33,6 +33,7 @@ private:
     Database &m_db;
     PictureOf m_kind;
     qint64 m_id;
+    QString m_table; // of a row
     bool m_changed = false;
     QList<Picture> m_pictures;
     QListWidget *m_list;
@@ -75,11 +76,12 @@ private:
     QPushButton *m_other;
 };
 
-// Pictures of plots, matched by file name.
+// Pictures of plots, or of the rows of a table, matched by file name.
 class PictureImportDialog : public QDialog {
     Q_OBJECT
 public:
-    PictureImportDialog(Database &db, const QStringList &paths, QWidget *parent); // files, or folders with all in them
+    // Files, or folders with all in them. Without a table, for plots.
+    PictureImportDialog(Database &db, const QStringList &paths, QWidget *parent, const QString &table = {});
     void accept() override;
     QString summary() const { return m_summary; }
     QStringList warnings() const { return m_warnings; }
@@ -92,10 +94,10 @@ private:
 };
 
 // Asks for a folder if there are no paths. Returns whether pictures were added.
-bool importPlotPictures(Database &db, QStringList paths, QWidget *parent);
+bool importPlotPictures(Database &db, QStringList paths, QWidget *parent, const QString &table = {});
 
 // Shows the pictures. Returns whether something was changed.
-bool showPictures(Database &db, PictureOf kind, qint64 id, const QString &name, QWidget *parent);
+bool showPictures(Database &db, PictureOf kind, qint64 id, const QString &name, QWidget *parent, const QString &table = {});
 
 // Passes a window with progress and Cancel to the action, which appears if it takes long.
 void withProgress(QWidget *parent, const QString &text, const std::function<void(const Database::Progress &)> &action);

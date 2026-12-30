@@ -26,7 +26,7 @@ QString folderOf(const QString &database)
 
 QString ownerColumn(PictureOf kind)
 {
-    return kind == PictureOf::Line ? u"germplasm_id"_s : kind == PictureOf::Plot ? u"plot_id"_s : u"trial_id"_s;
+    return kind == PictureOf::Line ? u"germplasm_id"_s : kind == PictureOf::Plot ? u"plot_id"_s : kind == PictureOf::Trial ? u"trial_id"_s : u"row_id"_s;
 }
 
 // Without the characters that a file name cannot have on some system.
@@ -34,6 +34,21 @@ QString fileNameText(QString text)
 {
     static const QRegularExpression forbidden(u"[\\\\/:*?\"<>|\\x00-\\x1f]"_s);
     return text.replace(forbidden, u"_"_s).trimmed();
+}
+
+// What identifies a row, for the name of the file.
+QString rowLabel(const UserTable &table, const QVariantList &values)
+{
+    QStringList parts;
+    for (int i = 0; i < table.columns.size(); ++i) {
+        if (table.columns[i].key)
+            parts << cellText(values[i]);
+    }
+    for (int i = 0; i < table.columns.size() && parts.isEmpty(); ++i) {
+        if (values[i].isValid())
+            parts << cellText(values[i]);
+    }
+    return parts.isEmpty() ? table.name : parts.join(u'_');
 }
 
 bool needsConversion(const QString &file)
@@ -95,16 +110,16 @@ QString pictureDate(const QString &file, const QString &name)
     return earliest.isValid() ? earliest.toString(Qt::ISODate) : QString();
 }
 
-PlotNames::PlotNames(const QHash<QString, Database::PlotPlace> &places)
+PlotNames::PlotNames(const QStringList &names)
 {
-    for (auto it = places.cbegin(); it != places.cend(); ++it) {
-        const QString key = fileNameText(it.key()).toLower();
+    for (const QString &name : names) {
+        const QString key = fileNameText(name).toLower();
         if (key.isEmpty())
             continue;
         if (m_names.contains(key))
             m_names.insert(key, QString()); // two plots, so it is not known which
         else
-            m_names.insert(key, it.key());
+            m_names.insert(key, name);
     }
 }
 
@@ -145,8 +160,66 @@ QString Database::pictureFile(const QString &name) const
     return {};
 }
 
-QList<Picture> Database::pictures(PictureOf kind, qint64 id)
+bool Database::hasPictureTable()
 {
+    return scalar(u"SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = ?"_s, {pictureTable()}).isValid();
+}
+
+bool Database::canHavePictures(const QString &table)
+{
+    // Only such a column keeps the numbers of the rows when the file is copied.
+    const Rows keys = select(u"SELECT type FROM pragma_table_info(?) WHERE pk > 0"_s, {table});
+    return keys.size() == 1 && keys[0][0].toString().toUpper() == "INTEGER"_L1;
+}
+
+QHash<qint64, int> Database::rowPictures(const QString &table)
+{
+    QHash<qint64, int> counts;
+    if (hasPictureTable()) {
+        each(u"SELECT row_id, COUNT(*) FROM wheatdb_pictures WHERE table_name = ? COLLATE NOCASE GROUP BY row_id"_s, {table},
+             [&](const QVariantList &r) { counts.insert(r[0].toLongLong(), r[1].toInt()); });
+    }
+    return counts;
+}
+
+QHash<QString, qint64> Database::rowNames(const UserTable &table)
+{
+    QHash<QString, qint64> names;
+    QList<int> keys;
+    for (int i = 0; i < table.columns.size(); ++i) {
+        if (table.columns[i].key)
+            keys << i;
+    }
+    if (keys.isEmpty() && !table.columns.isEmpty())
+        keys << 0;
+    userRows(table, [&](const QVariantList &row) {
+        QStringList parts;
+        for (const int k : std::as_const(keys))
+            parts << cellText(row[k + 1]);
+        const QString name = parts.join(u'_');
+        if (parts.contains(QString()))
+            return;
+        const auto it = names.find(name);
+        if (it == names.end())
+            names.insert(name, row[0].toLongLong());
+        else
+            *it = -1;
+    });
+    return names;
+}
+
+QList<Picture> Database::pictures(PictureOf kind, qint64 id, const QString &table)
+{
+    if (kind == PictureOf::Row) {
+        QList<Picture> list;
+        if (!hasPictureTable())
+            return list;
+        each(u"SELECT picture_id, file_name, original_name, taken_date, note FROM wheatdb_pictures WHERE table_name = ? COLLATE NOCASE AND row_id = ? "
+             u"ORDER BY taken_date IS NULL, taken_date DESC, picture_id DESC"_s, {table, id}, [&](const QVariantList &r) {
+            list << Picture{r[0].toLongLong(), r[1].toString(), r[2].toString(), r[3].toString(), r[4].toString(), false, {}, {}, {}, 0, {}};
+        });
+        return list;
+    }
     QString where = u"x.%1 = ?"_s.arg(ownerColumn(kind));
     QVariantList values{id};
     if (kind != PictureOf::Plot) {
@@ -199,13 +272,29 @@ Database::AddedPictures Database::addPictures(const QList<NewPicture> &pictures,
         transaction([&] {
             QStringList owners;
             int done = 0;
+            if (m_kind == Kind::Generic) {
+                run(u"CREATE TABLE IF NOT EXISTS wheatdb_pictures (picture_id INTEGER PRIMARY KEY, table_name TEXT NOT NULL, row_id INTEGER NOT NULL, "
+                    u"file_name TEXT NOT NULL, original_name TEXT, content_hash TEXT NOT NULL, taken_date TEXT, note TEXT)"_s);
+                run(u"CREATE INDEX IF NOT EXISTS wheatdb_pictures_row ON wheatdb_pictures (row_id)"_s);
+            }
+            QHash<QString, UserTable> tables;
             for (const NewPicture &p : pictures) {
                 if (progress && !progress(done++, int(pictures.size())))
                     throw Error(u"Stopped. No pictures were added."_s);
-                const QVariantMap owner = record(p.kind == PictureOf::Line ? u"germplasm"_s
-                                                 : p.kind == PictureOf::Plot ? u"plots"_s : u"trials"_s, p.id);
-                const QString label = owner.value(p.kind == PictureOf::Line ? u"designation"_s
-                                                  : p.kind == PictureOf::Plot ? u"plot_barcode"_s : u"trial_code"_s).toString();
+                QString label;
+                if (p.kind == PictureOf::Row) {
+                    if (!tables.contains(p.table)) {
+                        if (!canHavePictures(p.table))
+                            throw Error(u"Rows of this table cannot have pictures, because it has no column that numbers them."_s);
+                        tables.insert(p.table, userTable(p.table));
+                    }
+                    label = rowLabel(tables[p.table], userRow(tables[p.table], p.id));
+                } else {
+                    const QVariantMap owner = record(p.kind == PictureOf::Line ? u"germplasm"_s
+                                                     : p.kind == PictureOf::Plot ? u"plots"_s : u"trials"_s, p.id);
+                    label = owner.value(p.kind == PictureOf::Line ? u"designation"_s
+                                        : p.kind == PictureOf::Plot ? u"plot_barcode"_s : u"trial_code"_s).toString();
+                }
                 const QString original = QFileInfo(p.file).fileName();
                 QString source = p.file, suffix;
                 try {
@@ -229,8 +318,10 @@ Database::AddedPictures Database::addPictures(const QList<NewPicture> &pictures,
                     continue;
                 }
                 const QString content = QString::fromLatin1(hash.result().toHex());
-                if (scalar(u"SELECT COUNT(*) FROM pictures WHERE %1 = ? AND content_hash = ?"_s.arg(ownerColumn(p.kind)),
-                           {p.id, content}).toInt() > 0) {
+                const QVariantList table = p.kind == PictureOf::Row ? QVariantList{tables[p.table].name} : QVariantList();
+                if (scalar(u"SELECT COUNT(*) FROM %1 WHERE %2 = ? AND content_hash = ?%3"_s
+                               .arg(pictureTable(), ownerColumn(p.kind), table.isEmpty() ? QString() : u" AND table_name = ?"_s),
+                           QVariantList{p.id, content} + table).toInt() > 0) {
                     ++result.duplicates;
                     continue;
                 }
@@ -244,10 +335,11 @@ Database::AddedPictures Database::addPictures(const QList<NewPicture> &pictures,
                     QFile::setPermissions(path, QFile::permissions(path) | QFile::WriteOwner);
                 }
                 const QString date = p.date.isEmpty() ? pictureDate(source, original) : p.date;
-                run(u"INSERT INTO pictures (%1, file_name, original_name, content_hash, taken_date, note) VALUES (?, ?, ?, ?, ?, ?)"_s
-                        .arg(ownerColumn(p.kind)),
-                    {p.id, name, original, content, date.isEmpty() ? QVariant() : QVariant(date),
-                     p.note.trimmed().isEmpty() ? QVariant() : QVariant(p.note.trimmed())});
+                run(u"INSERT INTO %1 (%2, file_name, original_name, content_hash, taken_date, note%3) VALUES (?, ?, ?, ?, ?, ?%4)"_s
+                        .arg(pictureTable(), ownerColumn(p.kind), table.isEmpty() ? QString() : u", table_name"_s,
+                             table.isEmpty() ? QString() : u", ?"_s),
+                    QVariantList{p.id, name, original, content, date.isEmpty() ? QVariant() : QVariant(date),
+                                 p.note.trimmed().isEmpty() ? QVariant() : QVariant(p.note.trimmed())} + table);
                 ++result.added;
                 if (!owners.contains(label))
                     owners << label;
@@ -270,7 +362,7 @@ Database::AddedPictures Database::addPictures(const QList<NewPicture> &pictures,
 
 void Database::changePicture(qint64 id, const QString &date, const QString &note)
 {
-    run(u"UPDATE pictures SET taken_date = ?, note = ? WHERE picture_id = ?"_s,
+    run(u"UPDATE "_s + pictureTable() + u" SET taken_date = ?, note = ? WHERE picture_id = ?"_s,
         {date.isEmpty() ? QVariant() : QVariant(date), note.trimmed().isEmpty() ? QVariant() : QVariant(note.trimmed()), id});
 }
 
@@ -285,14 +377,29 @@ void Database::removePictures(const QList<qint64> &ids)
     putAway(files);
 }
 
-QStringList Database::takePictures(const QString &condition, qint64 id)
+QStringList Database::takePictures(const QString &condition, const QVariant &value)
 {
     QStringList files;
-    for (const QVariantList &r : select(u"SELECT file_name FROM pictures WHERE "_s + condition, {id}))
+    for (const QVariantList &r : select(u"SELECT file_name FROM "_s + pictureTable() + u" WHERE "_s + condition, {value}))
         files << r[0].toString();
     if (!files.isEmpty())
-        run(u"DELETE FROM pictures WHERE "_s + condition, {id});
+        run(u"DELETE FROM "_s + pictureTable() + u" WHERE "_s + condition, {value});
     return files;
+}
+
+void Database::forgetLostPictures()
+{
+    if (!hasPictureTable())
+        return;
+    QStringList files;
+    transaction([&] {
+        const QStringList tables = userTables();
+        for (const QVariantList &t : select(u"SELECT DISTINCT table_name FROM wheatdb_pictures"_s)) {
+            if (tables.contains(t[0].toString(), Qt::CaseInsensitive)) // another name may have been given to the table
+                files += takePictures(u"table_name = ? AND row_id NOT IN (SELECT rowid FROM main."_s + quotedName(t[0].toString()) + u')', t[0]);
+        }
+    });
+    putAway(files);
 }
 
 void Database::putAway(const QStringList &files)
@@ -300,7 +407,7 @@ void Database::putAway(const QStringList &files)
     const QString folder = pictureFolder(), removed = folder + u'/' + removedFolder;
     for (const QString &name : files) {
         if (!QFileInfo::exists(folder + u'/' + name)
-            || scalar(u"SELECT COUNT(*) FROM pictures WHERE file_name = ?"_s, {name}).toInt() > 0)
+            || scalar(u"SELECT COUNT(*) FROM "_s + pictureTable() + u" WHERE file_name = ?"_s, {name}).toInt() > 0)
             continue;
         // If one of this name is there already, it has the same content, and both can stay.
         QDir().mkpath(removed);
@@ -310,8 +417,10 @@ void Database::putAway(const QStringList &files)
 
 int Database::copyPictures(const QString &database, const Progress &progress, QStringList *written)
 {
+    if (!hasPictureTable())
+        return 0;
     const QString folder = folderOf(database);
-    const Rows files = select(u"SELECT DISTINCT file_name FROM pictures"_s);
+    const Rows files = select(u"SELECT DISTINCT file_name FROM "_s + pictureTable());
     if (files.isEmpty())
         return 0;
     if (QDir(folder).exists() && !QDir(folder).isEmpty())

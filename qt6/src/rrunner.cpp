@@ -7,10 +7,21 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 
+#include <algorithm>
+
 using namespace Qt::StringLiterals;
 
-const QList<RTemplate> &rTemplates()
+const QList<RTemplate> &rTemplates(Database::Kind kind)
 {
+    static const QList<RTemplate> tables{
+        {u"ANOVA, assumptions and Tukey groups"_s, u"table_anova"_s},
+        {u"Means with confidence intervals"_s, u"table_means"_s},
+        {u"Mixed model and BLUPs with lme4"_s, u"table_mixed"_s},
+        {u"Regression on several columns"_s, u"table_regression"_s},
+        {u"Correlations and principal components"_s, u"table_pca"_s},
+        {u"Blank script"_s, u"table_blank"_s}};
+    if (kind == Database::Kind::Generic)
+        return tables;
     static const QList<RTemplate> list{
         {u"ANOVA, assumptions and Tukey groups"_s, u"anova"_s},
         {u"BLUPs and heritability (one or more trials)"_s, u"blup"_s},
@@ -99,8 +110,57 @@ void RRunner::end(bool ok)
     emit finished(ok && !m_stopped, m_stopped);
 }
 
-void RRunner::write(Database &db, const QString &folder, const QList<qint64> &trialIds, bool subsetOnly,
-                    const QString &trait, const QString &script)
+static QString rTexts(const QStringList &list)
+{
+    QStringList quoted;
+    for (const QString &t : list)
+        quoted << rText(t);
+    return u"c("_s + quoted.join(u", "_s) + u')';
+}
+
+RInput plotInput(Database &db, const QList<qint64> &trialIds, bool subsetOnly, const QString &trait)
+{
+    if (trialIds.isEmpty())
+        throw Error(u"Select one or more trials first."_s);
+    return {u"plots.csv"_s, [&db, trialIds, subsetOnly](const RowSink &sink) { db.plotTable(trialIds, sink, subsetOnly); },
+            [trait](const QStringList &columns) {
+                return resource(u"start"_s) + u"\ntraits <- "_s + rTexts(columns.sliced(columns.indexOf(u"pass"_s) + 1)) + u"\ntrait <- "_s
+                    + rText(trait) + u'\n';
+            }};
+}
+
+RInput tableInput(Database &db, const DataChoice &choice, const QString &value)
+{
+    if (choice.table.isEmpty())
+        throw Error(u"Make or import a table first."_s);
+    if (value.isEmpty())
+        throw Error(u"The chosen rows have no columns with numbers."_s);
+    QStringList names, numbers, dates;
+    for (const DataColumn &c : db.dataColumns(choice.table, choice.chosenRows)) {
+        if (c.values == 0)
+            continue;
+        names << c.name;
+        if (c.isNumber())
+            numbers << c.name;
+        else if (c.type == UserColumn::Date)
+            dates << c.name;
+    }
+    const auto rows = [&db, choice, names](const RowSink &sink) {
+        sink(QVariantList(names.cbegin(), names.cend()));
+        const UserData data = db.userData(choice, names);
+        std::for_each(data.rows.cbegin(), data.rows.cend(), sink);
+    };
+    return {u"data.csv"_s, rows, [=](const QStringList &) {
+        const auto name = [](const QString &column) { return column.isEmpty() ? u"NULL"_s : rText(column); };
+        return resource(u"table_start"_s) + u"\nfor (name in "_s + rTexts(numbers) + u") data[[name]] <- suppressWarnings(as.numeric(data[[name]]))\n"_s
+            + (dates.isEmpty() ? QString() : u"for (name in "_s + rTexts(dates) + u") data[[name]] <- as.Date(data[[name]], optional = TRUE)\n"_s)
+            + u"\nvalue <- "_s + rText(value) + u"\nvalues <- "_s + rTexts(choice.values.isEmpty() ? QStringList{value} : choice.values)
+            + u"\ngroup <- "_s + name(choice.group) + u"\nsecond <- "_s + name(choice.second) + u"\nblock <- "_s + name(choice.block)
+            + u"\nblock_within <- "_s + (choice.blockWithin ? u"TRUE\n"_s : u"FALSE\n"_s);
+    }};
+}
+
+void RRunner::write(const QString &folder, const RInput &input, const QString &script)
 {
     const auto save = [&folder](const QString &name, const std::function<void(QFile &)> &content) {
         QFile file(folder + u'/' + name);
@@ -110,40 +170,35 @@ void RRunner::write(Database &db, const QString &folder, const QList<qint64> &tr
         if (!file.flush() || file.error() != QFile::NoError)
             throw Error(u"Cannot write %1: %2"_s.arg(file.fileName(), file.errorString()));
     };
-    QStringList traits;
-    save(u"plots.csv"_s, [&](QFile &file) {
+    QStringList columns;
+    save(input.file, [&](QFile &file) {
         bool first = true;
-        db.plotTable(trialIds, [&](const QVariantList &row) {
+        input.rows([&](const QVariantList &row) {
             QStringList cells;
             for (const QVariant &v : row) // all digits of numbers
                 cells << (v.typeId() == QMetaType::Double ? QString::number(v.toDouble(), 'g', 15) : v.toString());
             if (std::exchange(first, false))
-                traits = cells.sliced(cells.indexOf(u"pass"_s) + 1);
+                columns = cells;
             file.write(csvLine(cells).toUtf8());
-        }, subsetOnly);
+        });
     });
-    QStringList quoted;
-    for (const QString &t : std::as_const(traits))
-        quoted << rText(t);
     save(u"start.R"_s, [&](QFile &file) {
-        file.write((resource(u"start"_s) + u"\ntraits <- c(%1)\ntrait <- %2\n"_s.arg(quoted.join(u", "_s), rText(trait))).toUtf8());
+        file.write(input.begin(columns).toUtf8());
     });
     save(u"analysis.R"_s, [&](QFile &file) { file.write(("source(\"start.R\", encoding = \"UTF-8\")\n\n" + script + u'\n').toUtf8()); });
 }
 
-void RRunner::start(Database &db, const QList<qint64> &trialIds, bool subsetOnly, const QString &trait, const QString &script)
+void RRunner::start(const RInput &input, const QString &script)
 {
     if (isRunning())
         return;
     const QString program = findRscript();
     if (program.isEmpty())
         throw Error(u"R was not found on this computer. Install it from https://cran.r-project.org, or use \"Find R...\" if it is in an unusual place."_s);
-    if (trialIds.isEmpty())
-        throw Error(u"Select one or more trials first."_s);
     m_folder = std::make_unique<QTemporaryDir>();
     if (!m_folder->isValid())
         throw Error(m_folder->errorString());
-    write(db, m_folder->path(), trialIds, subsetOnly, trait, script);
+    write(m_folder->path(), input, script);
     QFile file(m_folder->filePath(u"run.R"_s));
     if (!file.open(QIODevice::WriteOnly))
         throw Error(file.errorString());

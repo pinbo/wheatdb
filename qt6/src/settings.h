@@ -8,7 +8,7 @@
 QSettings appSettings();
 
 QStringList recentDatabases();
-void rememberDatabase(const QString &path); // also reopened at the next start
+void rememberDatabase(const QString &path, bool generic = false); // also reopened at the next start
 
 // The standard list in the order the user saved. Items that were added to the program later come after the
 // one they follow in the standard list.

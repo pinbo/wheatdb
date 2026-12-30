@@ -2,6 +2,8 @@
 
 #include "assistantpage.h"
 #include "chartspage.h"
+#include "dataanalysis.h"
+#include "datacharts.h"
 #include "comparepage.h"
 #include "datacheckpage.h"
 #include "lineprofile.h"
@@ -11,6 +13,8 @@
 #include "searchpage.h"
 #include "settings.h"
 #include "sqlpage.h"
+#include "tabledialogs.h"
+#include "tablespage.h"
 #include "trialpages.h"
 #include "widgets.h"
 
@@ -34,8 +38,6 @@ using namespace Qt::StringLiterals;
 namespace {
 
 const QString fileFilter = u"WheatDB Database (*.sqlite *.db);;All Files (*)"_s;
-
-const QString tabOrderKey = u"tabOrder"_s;
 
 QString withSuffix(const QString &path)
 {
@@ -121,13 +123,19 @@ void MainWindow::createMenus()
         m_tabs->setCurrentWidget(m_trials);
         m_trials->importPictures();
     });
+    m_breedingActions = import->actions();
+    m_importFile = import->addAction(u"File into a Table..."_s, this, [this] {
+        m_tabs->setCurrentWidget(m_tables);
+        m_tables->importFile();
+    });
     file->addAction(u"Undo Last Import..."_s, this, &MainWindow::undoImport);
     file->addSeparator();
     file->addAction(u"Save As..."_s, QKeySequence::SaveAs, this, &MainWindow::saveAs);
     file->addAction(u"Back Up Now"_s, this, &MainWindow::backup);
 
     QMenu *view = menuBar()->addMenu(u"View"_s);
-    view->addAction(u"Line Profile..."_s, QKeySequence(Qt::CTRL | Qt::Key_L), this, [this] { askForLineProfile(m_db, this); });
+    m_breedingActions << view->addAction(u"Line Profile..."_s, QKeySequence(Qt::CTRL | Qt::Key_L), this,
+                                         [this] { askForLineProfile(m_db, this); });
     view->addSeparator();
     view->addAction(u"Color All Number Columns"_s, this, [this] {
         for (DataTable *table : currentTables())
@@ -166,12 +174,17 @@ void MainWindow::orderTabs(const QStringList &names)
     }
 }
 
+QString MainWindow::tabOrderKey() const
+{
+    return m_db.kind() == Database::Kind::Generic ? u"tabOrderGeneric"_s : u"tabOrder"_s;
+}
+
 void MainWindow::saveTabOrder()
 {
     if (tabNames() == m_standardOrder)
-        appSettings().remove(tabOrderKey);
+        appSettings().remove(tabOrderKey());
     else
-        appSettings().setValue(tabOrderKey, tabNames());
+        appSettings().setValue(tabOrderKey(), tabNames());
 }
 
 void MainWindow::arrangeTabs()
@@ -222,6 +235,25 @@ void MainWindow::arrangeTabs()
     orderTabs(names);
 }
 
+void MainWindow::addPages(const QList<std::pair<Page *, QString>> &pages, Page *updatesItself)
+{
+    for (const auto &[page, title] : pages) {
+        m_tabs->addTab(page, title);
+        m_stale.insert(page);
+        connect(page, &Page::changed, this, [this, page, updatesItself] {
+            for (int i = 0; i < m_tabs->count(); ++i)
+                m_stale.insert(static_cast<Page *>(m_tabs->widget(i)));
+            // The trials page updates itself, so that a cell being edited is not replaced.
+            if (page == updatesItself)
+                m_stale.remove(page);
+            refreshCurrent();
+        });
+    }
+    m_standardOrder = tabNames();
+    orderTabs(inSavedOrder(m_standardOrder, appSettings().value(tabOrderKey()).toStringList()));
+    m_tabs->setCurrentIndex(0);
+}
+
 void MainWindow::buildPages()
 {
     {
@@ -232,78 +264,97 @@ void MainWindow::buildPages()
             m_tabs->removeTab(0);
             page->deleteLater();
         }
-        auto *germplasm = new GermplasmPage(m_db);
-        auto *pedigree = new PedigreePage(m_db);
-        auto *trials = new TrialsPage(m_db);
-        auto *analysis = new AnalysisPage(m_db);
-        auto *search = new SearchPage(m_db);
-        auto *charts = new ChartsPage(m_db);
-        auto *r = new RPage(m_db);
-        auto *compare = new ComparePage(m_db);
-        auto *assistant = new AssistantPage(m_db);
-        auto *checks = new DataCheckPage(m_db);
-        m_germplasm = germplasm;
-        m_trials = trials;
-        const QList<std::pair<Page *, QString>> pages{
-            {search, u"Search"_s}, {trials, u"Trials && Plots"_s}, {checks, u"Data Checks"_s},
-            {analysis, u"Analysis && Selection"_s}, {compare, u"Compare Lines"_s},
-            {charts, u"Charts"_s}, {r, u"R"_s}, {assistant, u"Assistant"_s}, {germplasm, u"Germplasm"_s}, {pedigree, u"Pedigree"_s},
-            {new CrossesPage(m_db), u"Crosses"_s}, {new ListPage(m_db, ListPage::Traits), u"Traits"_s},
-            {new ListPage(m_db, ListPage::Locations), u"Locations"_s}, {new SeedPage(m_db), u"Seed Inventory"_s},
-            {new MarkersPage(m_db), u"Marker Data"_s}, {new ListPage(m_db, ListPage::Markers), u"Marker List"_s},
-            {new HistoryPage(m_db), u"History"_s}, {new SqlPage(m_db), u"SQL"_s}};
-        for (const auto &[page, title] : pages) {
-            m_tabs->addTab(page, title);
-            m_stale.insert(page);
-            connect(page, &Page::changed, this, [this, page, trials] {
-                for (int i = 0; i < m_tabs->count(); ++i)
-                    m_stale.insert(static_cast<Page *>(m_tabs->widget(i)));
-                // The trials page updates itself, so that a cell being edited is not replaced.
-                if (page == trials)
-                    m_stale.remove(page);
-                refreshCurrent();
+        const bool generic = m_db.kind() == Database::Kind::Generic;
+        for (QAction *action : std::as_const(m_breedingActions))
+            action->setVisible(!generic);
+        m_importFile->setVisible(generic);
+        m_germplasm = nullptr;
+        m_trials = nullptr;
+        m_tables = nullptr;
+        if (generic) {
+            m_tables = new TablesPage(m_db);
+            auto *charts = new DataChartsPage(m_db);
+            auto *analysis = new DataAnalysisPage(m_db);
+            auto *r = new RPage(m_db);
+            auto *assistant = new AssistantPage(m_db);
+            addPages({{m_tables, u"Tables"_s}, {charts, u"Charts"_s}, {analysis, u"Analysis"_s}, {r, u"R"_s}, {assistant, u"Assistant"_s},
+                      {new HistoryPage(m_db), u"History"_s}, {new SqlPage(m_db), u"SQL"_s}});
+            const QList<std::pair<QString, Page *>> work{{u"Charts"_s, charts}, {u"Analysis"_s, analysis}, {u"R"_s, r}, {u"Assistant"_s, assistant}};
+            for (const auto &[name, page] : work) {
+                connect(page, &Page::dataChosen, this, [this, work, page = page] {
+                    for (const auto &[other, stale] : work) {
+                        if (stale != page)
+                            m_stale.insert(stale);
+                    }
+                });
+            }
+            connect(m_tables, &TablesPage::workRequested, this, [this, work](const QString &tab) {
+                for (const auto &[name, page] : work)
+                    m_stale.insert(page);
+                for (const auto &[name, page] : work) {
+                    if (name == tab)
+                        m_tabs->setCurrentWidget(page);
+                }
             });
+        } else {
+            auto *germplasm = new GermplasmPage(m_db);
+            auto *pedigree = new PedigreePage(m_db);
+            auto *trials = new TrialsPage(m_db);
+            auto *analysis = new AnalysisPage(m_db);
+            auto *search = new SearchPage(m_db);
+            auto *charts = new ChartsPage(m_db);
+            auto *r = new RPage(m_db);
+            auto *compare = new ComparePage(m_db);
+            auto *assistant = new AssistantPage(m_db);
+            auto *checks = new DataCheckPage(m_db);
+            m_germplasm = germplasm;
+            m_trials = trials;
+            addPages({
+                {search, u"Search"_s}, {trials, u"Trials && Plots"_s}, {checks, u"Data Checks"_s},
+                {analysis, u"Analysis && Selection"_s}, {compare, u"Compare Lines"_s},
+                {charts, u"Charts"_s}, {r, u"R"_s}, {assistant, u"Assistant"_s}, {germplasm, u"Germplasm"_s}, {pedigree, u"Pedigree"_s},
+                {new CrossesPage(m_db), u"Crosses"_s}, {new ListPage(m_db, ListPage::Traits), u"Traits"_s},
+                {new ListPage(m_db, ListPage::Locations), u"Locations"_s}, {new SeedPage(m_db), u"Seed Inventory"_s},
+                {new MarkersPage(m_db), u"Marker Data"_s}, {new ListPage(m_db, ListPage::Markers), u"Marker List"_s},
+                {new HistoryPage(m_db), u"History"_s}, {new SqlPage(m_db), u"SQL"_s}}, trials);
+            const auto newTrial = [this, trials](const QList<qint64> &ids) {
+                m_tabs->setCurrentWidget(trials);
+                trials->newTrial(ids);
+            };
+            connect(checks, &DataCheckPage::plotRequested, this, [this, trials](qint64 trial, qint64 plot) {
+                m_tabs->setCurrentWidget(trials);
+                trials->showPlot(trial, plot);
+            });
+            connect(germplasm, &GermplasmPage::newTrialRequested, this, newTrial);
+            connect(analysis, &AnalysisPage::newTrialRequested, this, newTrial);
+            const auto showPedigrees = [this, pedigree](const QList<qint64> &ids) {
+                m_tabs->setCurrentWidget(pedigree);
+                pedigree->showLines(ids);
+            };
+            connect(germplasm, &GermplasmPage::pedigreeRequested, this, showPedigrees);
+            connect(search, &SearchPage::newTrialRequested, this, newTrial);
+            connect(search, &SearchPage::pedigreeRequested, this, showPedigrees);
+            connect(search, &SearchPage::analysisRequested, this, [this, analysis] {
+                m_tabs->setCurrentWidget(analysis);
+                analysis->useSubset();
+            });
+            connect(search, &SearchPage::chartsRequested, this, [this, charts] {
+                m_tabs->setCurrentWidget(charts);
+                charts->useSubset();
+            });
+            connect(assistant, &AssistantPage::searchRequested, this, [this, search](const Search &conditions) {
+                m_tabs->setCurrentWidget(search);
+                search->open(conditions);
+            });
+            // The other tab with a list of trials shows the new subset, too.
+            connect(search, &SearchPage::analysisRequested, this, [=, this] { m_stale += {charts, r, assistant, compare, checks}; });
+            connect(search, &SearchPage::chartsRequested, this, [=, this] { m_stale += {analysis, r, assistant, compare, checks}; });
         }
-        m_standardOrder = tabNames();
-        orderTabs(inSavedOrder(m_standardOrder, appSettings().value(tabOrderKey).toStringList()));
-        m_tabs->setCurrentIndex(0);
-        const auto newTrial = [this, trials](const QList<qint64> &ids) {
-            m_tabs->setCurrentWidget(trials);
-            trials->newTrial(ids);
-        };
-        connect(checks, &DataCheckPage::plotRequested, this, [this, trials](qint64 trial, qint64 plot) {
-            m_tabs->setCurrentWidget(trials);
-            trials->showPlot(trial, plot);
-        });
-        connect(germplasm, &GermplasmPage::newTrialRequested, this, newTrial);
-        connect(analysis, &AnalysisPage::newTrialRequested, this, newTrial);
-        const auto showPedigrees = [this, pedigree](const QList<qint64> &ids) {
-            m_tabs->setCurrentWidget(pedigree);
-            pedigree->showLines(ids);
-        };
-        connect(germplasm, &GermplasmPage::pedigreeRequested, this, showPedigrees);
-        connect(search, &SearchPage::newTrialRequested, this, newTrial);
-        connect(search, &SearchPage::pedigreeRequested, this, showPedigrees);
-        connect(search, &SearchPage::analysisRequested, this, [this, analysis] {
-            m_tabs->setCurrentWidget(analysis);
-            analysis->useSubset();
-        });
-        connect(search, &SearchPage::chartsRequested, this, [this, charts] {
-            m_tabs->setCurrentWidget(charts);
-            charts->useSubset();
-        });
-        connect(assistant, &AssistantPage::searchRequested, this, [this, search](const Search &conditions) {
-            m_tabs->setCurrentWidget(search);
-            search->open(conditions);
-        });
-        // The other tab with a list of trials shows the new subset, too.
-        connect(search, &SearchPage::analysisRequested, this, [=, this] { m_stale += {charts, r, assistant, compare, checks}; });
-        connect(search, &SearchPage::chartsRequested, this, [=, this] { m_stale += {analysis, r, assistant, compare, checks}; });
     }
     const QString path = m_db.path();
     m_path->setText(path.toHtmlEscaped());
     setWindowTitle(u"%1 — WheatDB"_s.arg(QFileInfo(path).completeBaseName()));
-    rememberDatabase(path);
+    rememberDatabase(path, m_db.kind() == Database::Kind::Generic);
     refreshCurrent();
 }
 
@@ -324,10 +375,21 @@ bool MainWindow::switchDatabase(const std::function<void()> &action)
 
 void MainWindow::newDatabase()
 {
+    NewDatabaseDialog type(this);
+    if (type.exec() != QDialog::Accepted)
+        return;
+    const bool generic = type.kind() == Database::Kind::Generic;
     const QString path = QFileDialog::getSaveFileName(
-        this, u"New Database"_s, QFileInfo(m_db.path()).absolutePath() + u"/new_program.sqlite"_s, fileFilter,
+        this, u"New Database"_s,
+        QFileInfo(m_db.path()).absolutePath() + (generic ? u"/new_database.sqlite"_s : u"/new_program.sqlite"_s), fileFilter,
         nullptr, QFileDialog::DontConfirmOverwrite); // existing files are always refused
-    if (!path.isEmpty() && switchDatabase([&] { m_db.createNew(withSuffix(path)); }))
+    if (path.isEmpty() || !switchDatabase([&] { m_db.createNew(withSuffix(path), type.kind()); }))
+        return;
+    if (type.start() == NewDatabaseDialog::ImportFile)
+        m_tables->importFile({}, true);
+    else if (type.start() == NewDatabaseDialog::DefineTable)
+        m_tables->newTable();
+    else
         showResult(this, u"New Database"_s, u"Created with the standard traits and markers:\n"_s + m_db.path());
 }
 
@@ -364,8 +426,10 @@ void MainWindow::undoImport()
     if (!attempt(this, u"Undo Last Import"_s, [&] { last = m_db.lastImport(); }))
         return;
     if (last.what.isEmpty()) {
-        showResult(this, u"Undo Last Import"_s, u"There is no import to undo. Only the last import can be undone, and only if it was "
-                                                u"made with version 0.2.2 or later."_s);
+        QString text = u"There is no import to undo. Only the last import can be undone, and only if it was made with version 0.2.2 or later."_s;
+        if (m_db.kind() == Database::Kind::Generic)
+            text += u" It cannot be undone any more after its table was edited or deleted."_s;
+        showResult(this, u"Undo Last Import"_s, text);
         return;
     }
     QMessageBox box(QMessageBox::Question, u"Undo Last Import"_s,

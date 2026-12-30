@@ -94,6 +94,24 @@ class TestCore : public QObject {
 
     QString newPath(const QString &suffix) { return m_dir.filePath(QString::number(++m_count) + suffix); }
 
+    // A table with an unbalanced experiment: 4 varieties, 3 sites, 3 reps, one value missing. The same as in R.
+    void fillFactorial(Database &db)
+    {
+        const UserTable t{u"My \"trial\" %1"_s, {{u"Plot"_s, UserColumn::Text, false, true}, {u"Variety"_s}, {u"Site"_s, UserColumn::Whole},
+                                                 {u"Rep"_s, UserColumn::Whole}, {u"y?"_s, UserColumn::Number}, {u"Double"_s, UserColumn::Number},
+                                                 {u"Sown"_s, UserColumn::Date}}};
+        db.createUserTable(t);
+        for (int i = 0; i < 36; ++i) {
+            const int v = i % 4 + 1, site = i / 4 % 3 + 1, rep = i / 12 + 1;
+            if (i == 5 || i == 17 || i == 30)
+                continue;
+            const double y = 50 + 3 * v + 5 * (site == 2) - 2 * (rep == 3) + 1.5 * (v == 4 && site == 3) + (i * 37 % 11) / 4.0;
+            const bool blank = i == 18;
+            db.saveUserRow(t, 0, {u"P%1"_s.arg(i), u"V%1"_s.arg(v), site, rep, blank ? QVariant() : QVariant(y), blank ? QVariant() : QVariant(2 * y),
+                                  u"2024-01-05"_s});
+        }
+    }
+
     QString csv(const QByteArray &content)
     {
         const QString path = newPath(u".csv"_s);
@@ -590,7 +608,7 @@ private slots:
             QEventLoop loop;
             connect(&r, &RRunner::output, this, [&](const QString &s) { text += s; });
             connect(&r, &RRunner::finished, this, [&](bool ok, bool) { good = ok; loop.quit(); });
-            r.start(db, {1}, false, u"GY_BUAC"_s, script);
+            r.start(plotInput(db, {1}, false, u"GY_BUAC"_s), script);
             if (stop)
                 QTimer::singleShot(300, &r, &RRunner::stop);
             QTimer::singleShot(30000, &loop, &QEventLoop::quit);
@@ -1936,6 +1954,495 @@ private slots:
         db.undoLastImport();
         QCOMPARE(observed(db, u"p2"_s, u"HT_CM"_s), 77.0);
         QCOMPARE(value(path, u"SELECT COUNT(*) FROM trials"_s).toInt(), 1);
+    }
+
+    void genericTables()
+    {
+        const QString path = newPath(u".sqlite"_s);
+        Database db(newPath(u".sqlite"_s));
+        QCOMPARE(db.kind(), Database::Kind::Breeding);
+        db.createNew(path, Database::Kind::Generic);
+        QCOMPARE(db.kind(), Database::Kind::Generic);
+        QVERIFY(db.userTables().isEmpty());
+        QVERIFY_THROWS_EXCEPTION(Error, db.applySchema());
+
+        // Names that mean something in SQL or to Qt
+        UserTable t{u"My \"odd\" 100%1 table"_s, {{u"id?"_s, UserColumn::Text, false, true}, {u"a:b"_s, UserColumn::Number},
+                                              {u"say \"x\" 'y' %2"_s, UserColumn::Whole}, {u"select"_s, UserColumn::Date, true}}};
+        db.createUserTable(t);
+        QVERIFY_THROWS_EXCEPTION(Error, db.createUserTable(t));
+        QCOMPARE(db.userTables(), QStringList{t.name});
+        UserTable stored = db.userTable(t.name.toUpper());
+        QCOMPARE(stored.name, t.name);
+        QVERIFY(stored.changeable);
+        QCOMPARE(stored.createSql(), t.createSql());
+        QCOMPARE(stored.keyColumns(), QStringList{u"id?"_s});
+        const qint64 id = db.saveUserRow(t, 0, {u"007"_s, 1.5, 3, u"2024-02-29"_s});
+        QCOMPARE(db.userRow(t, id), (QVariantList{u"007"_s, 1.5, 3, u"2024-02-29"_s}));
+        QVERIFY_THROWS_EXCEPTION(Error, db.saveUserRow(t, 0, {u"007"_s, 2, 3, u"2024-01-01"_s}));  // same key
+        QVERIFY_THROWS_EXCEPTION(Error, db.saveUserRow(t, 0, {u"8"_s, 2, 3, {}}));                 // must be filled
+        QVERIFY_THROWS_EXCEPTION(Error, db.saveUserRow(t, 0, {u"8"_s, 2, 3.5, u"2024-01-01"_s})); // not whole
+        db.saveUserRow(t, id, {u"007"_s, {}, 4, u"2024-02-29"_s});
+        QCOMPARE(db.userRow(t, id), (QVariantList{u"007"_s, QVariant(), 4, u"2024-02-29"_s}));
+        QCOMPARE(db.userRowCount(t.name), 1);
+
+        // Names that cannot be used
+        for (const QString &name : {u""_s, u"change_log"_s, u"sqlite_x"_s, u" a"_s})
+            QVERIFY_THROWS_EXCEPTION(Error, db.createUserTable({name, {{u"x"_s}}}));
+        QVERIFY_THROWS_EXCEPTION(Error, db.createUserTable({u"t"_s, {{u"x"_s}, {u"X"_s}}}));
+        QVERIFY_THROWS_EXCEPTION(Error, db.createUserTable({u"t"_s, {{u"rowid"_s}}}));
+        QVERIFY_THROWS_EXCEPTION(Error, db.createUserTable({u"t"_s, {}}));
+        QCOMPARE(db.userTables().size(), 1);
+
+        // Other name, order, types, a new and a removed column. The rows stay.
+        UserTable changed = db.userTable(t.name);
+        changed.name = u"Samples"_s;
+        changed.columns.removeAt(1);
+        changed.columns[1].type = UserColumn::Number;
+        changed.columns[1].name = u"Weight"_s;
+        changed.columns.prepend({u"Note"_s});
+        db.changeUserTable(t.name, changed);
+        QCOMPARE(db.userTables(), QStringList{u"Samples"_s});
+        changed = db.userTable(u"Samples"_s);
+        QVERIFY(changed.changeable);
+        QCOMPARE(changed.keyColumns(), QStringList{u"id?"_s});
+        QCOMPARE(db.userRow(changed, id), (QVariantList{QVariant(), u"007"_s, 4.0, u"2024-02-29"_s}));
+        // What does not fit changes nothing.
+        UserTable wrong = changed;
+        wrong.columns[0].required = true;
+        QVERIFY_THROWS_EXCEPTION(Error, db.changeUserTable(u"Samples"_s, wrong));
+        db.saveUserRow(changed, 0, {{}, u"A8"_s, 4, u"2024-03-01"_s});
+        wrong = changed;
+        wrong.columns[1].type = UserColumn::Whole;
+        QVERIFY_THROWS_EXCEPTION(Error, db.changeUserTable(u"Samples"_s, wrong));
+        wrong = changed;
+        wrong.columns[1].key = false;
+        wrong.columns[2].key = true;
+        QVERIFY_THROWS_EXCEPTION(Error, db.changeUserTable(u"Samples"_s, wrong));
+        QCOMPARE(db.userTable(u"Samples"_s).createSql(), changed.createSql());
+        QCOMPARE(db.userRowCount(u"Samples"_s), 2);
+
+        changed.columns[2].type = UserColumn::Text;
+        db.changeUserTable(u"Samples"_s, changed);
+        QCOMPARE(db.userRow(changed, id)[2], QVariant(u"4"_s)); // not 4.0
+
+        // Copies, backups and opening again keep the kind. Other files are refused and stay as they are.
+        db.saveAs(newPath(u".sqlite"_s));
+        QCOMPARE(db.kind(), Database::Kind::Generic);
+        QCOMPARE(db.userRowCount(u"Samples"_s), 2);
+        db.openExisting(db.backup());
+        QCOMPARE(db.kind(), Database::Kind::Generic);
+        Database again(path);
+        QCOMPARE(again.kind(), Database::Kind::Generic);
+        const QString foreign = newPath(u".sqlite"_s);
+        {
+            QSqlDatabase other = QSqlDatabase::addDatabase(u"QSQLITE"_s, u"foreign2"_s);
+            other.setDatabaseName(foreign);
+            QVERIFY(other.open());
+            QVERIFY(QSqlQuery(other).exec(u"CREATE TABLE something (x)"_s));
+        }
+        QSqlDatabase::removeDatabase(u"foreign2"_s);
+        QVERIFY_THROWS_EXCEPTION(Error, Database{foreign});
+        QCOMPARE(value(foreign, u"SELECT COUNT(*) FROM sqlite_master"_s).toInt(), 1);
+
+        // Tables made with SQL commands
+        const auto keep = [](const Database::ManualRun &) { return true; };
+        db.runManually(u"CREATE TABLE mine (code VARCHAR(9) UNIQUE, n INT, w FLOAT); INSERT INTO mine VALUES ('a', 1, 2.5);"
+                       u"CREATE VIEW both AS SELECT * FROM Samples"_s, [] { return true; }, keep);
+        QCOMPARE(db.userTables(), (QStringList{u"mine"_s, u"Samples"_s}));
+        const UserTable mine = db.userTable(u"mine"_s);
+        QVERIFY(!mine.changeable);
+        QVERIFY(!db.userTable(u"Samples"_s).changeable); // the view would break
+        QCOMPARE(mine.columns[1].type, UserColumn::Whole);
+        QCOMPARE(mine.columns[2].type, UserColumn::Number);
+        db.saveUserRow(mine, 1, {u"a"_s, 2, 2.5});
+        QCOMPARE(db.userRow(mine, 1)[1].toInt(), 2);
+        db.deleteUserRows(mine, {1});
+        QCOMPARE(db.userRowCount(u"mine"_s), 0);
+        db.deleteUserTable(u"mine"_s);
+        QCOMPARE(db.userTables(), QStringList{u"Samples"_s});
+    }
+
+    void columnTypes()
+    {
+        const Table t = readTable(csv("code,n,w,d,mostly,time,none,mixed\n"
+                                      "007,1,1.5,2024-02-01,1,2024-02-01 10:30,,a\n010,2,2,2/3/2024,2,2024-02-01 11:30,NA,1\n"
+                                      "011,-3,NA,2021-October-05,3,,.,2\n1,4,1,,4,,,3\n1,4,1,,5,,,4\n1,4,1,,6,,,5\n1,4,1,,7,,,\n"
+                                      "1,4,1,,8,,,\n1,4,1,,9,,,\n1,4,1,,x,,,\n"));
+        QList<int> types;
+        for (int i = 0; i < t.columns.size(); ++i)
+            types << likelyType(t, i);
+        QCOMPARE(types, (QList<int>{UserColumn::Text, UserColumn::Whole, UserColumn::Number, UserColumn::Date, UserColumn::Whole,
+                                    UserColumn::Text, UserColumn::Text, UserColumn::Text}));
+        QCOMPARE(freeColumnName(u" a  b "_s, {u"A B"_s}), u"a b (2)"_s);
+        QCOMPARE(freeColumnName(u"row_id"_s, {}), u"row_id (2)"_s);
+    }
+
+    // The numbers to compare with are from R (lm and drop1).
+    void tableAnalysis()
+    {
+        Database db(newPath(u".sqlite"_s));
+        db.createNew(newPath(u".sqlite"_s), Database::Kind::Generic);
+        fillFactorial(db);
+        QCOMPARE(db.dataSources(), QStringList{u"My \"trial\" %1"_s});
+        DataChoice c{u"My \"trial\" %1"_s, false, {u"y?"_s}, u"Variety"_s, u"Site"_s, u"Rep"_s};
+        const QStringList columns{u"y?"_s, u"Variety"_s, u"Site"_s, u"Rep"_s};
+        const auto row = [](const ResultTable &t, const QString &source) {
+            for (const QVariantList &r : t.rows) {
+                if (r.contains(source))
+                    return r;
+            }
+            return QVariantList();
+        };
+        const auto near = [](const QVariant &x, double y) { return std::abs(x.toDouble() - y) <= 6e-5 * std::max(1.0, std::abs(y)); };
+        const UserData data = db.userData(c, columns);
+        QCOMPARE(data.rows.size(), 33); // one has no value
+        DataResult r = compareGroups(data, c);
+        QStringList titles;
+        for (const ResultTable &t : r.tables)
+            titles << t.title;
+        QCOMPARE(titles, (QStringList{u"Analysis of variance"_s, u"Means of Variety"_s, u"Means of Site"_s, u"Means of Variety × Site"_s, u"Statistics"_s}));
+        const ResultTable anova = r.tables[0];
+        QStringList sources;
+        for (const QVariantList &x : anova.rows)
+            sources << x[1].toString();
+        QCOMPARE(sources, (QStringList{u"Rep"_s, u"Variety"_s, u"Site"_s, u"Variety × Site"_s, u"Error"_s, u"Total"_s}));
+        QVariantList x = row(anova, u"Variety"_s);
+        QCOMPARE(x[2].toInt(), 3);
+        QVERIFY(near(x[3], 433.86) && near(x[5], 156.46));
+        QCOMPARE(x[6].toString(), u"< 0.0001"_s);
+        x = row(anova, u"Site"_s);
+        QVERIFY(x[2].toInt() == 2 && near(x[3], 137.4) && near(x[5], 74.323));
+        x = row(anova, u"Rep"_s);
+        QVERIFY(x[2].toInt() == 2 && near(x[3], 27.112) && near(x[5], 14.666) && near(x[6], 0.0002));
+        x = row(anova, u"Variety × Site"_s);
+        QVERIFY(x[2].toInt() == 6 && near(x[3], 2.9749) && near(x[5], 0.53643) && near(x[6], 0.7737));
+        x = row(anova, u"Error"_s);
+        QVERIFY(x[2].toInt() == 18 && near(x[3], 16.6375));
+        x = row(r.tables[1], u"V2"_s); // rows, mean, adjusted, letters
+        QVERIFY(x[1].toInt() == 7 && near(x[2], 56.893) && near(x[3], 58.014));
+        QCOMPARE(x[4].toString(), u"c"_s);
+        QCOMPARE(r.tables[1].rows[0][0].toString(), u"V4"_s); // the highest first
+        QVERIFY(near(row(r.tables[2], u"2"_s)[3], 63.046));
+        QCOMPARE(r.tables[3].rows.size(), 12);
+        x = r.tables[4].rows[0];
+        QVERIFY(x[1].toInt() == 32 && near(x[2], 59.375) && near(x[3], 1.6192) && near(x[4], 0.97382) && near(x[6], 1.0179));
+
+        // Reps with their own numbers in each site
+        c.blockWithin = true;
+        r = compareGroups(data, c);
+        x = row(r.tables[0], u"Site"_s);
+        QVERIFY(x[2].toInt() == 2 && near(x[3], 179.0198 - 46.72436) && near(x[5], 13.149) && near(x[6], 0.0064));
+        x = row(r.tables[0], u"Rep in Site"_s);
+        QVERIFY(x[2].toInt() == 6 && near(x[3], 46.72436 - 16.54108));
+        x = row(r.tables[0], u"Variety"_s);
+        QVERIFY(x[2].toInt() == 3 && near(x[3], 431.21));
+        x = row(r.tables[0], u"Error"_s);
+        QVERIFY(x[2].toInt() == 14 && near(x[3], 12.604));
+
+        // Only one variety: the sites can still be compared with their reps
+        UserData one = data;
+        one.rows.removeIf([](const QVariantList &x) { return x[1].toString() != "V1"_L1; });
+        r = compareGroups(one, c);
+        QVERIFY(row(r.tables[0], u"Variety"_s).isEmpty());
+        QVERIFY(r.notes.join(u' ').contains(u"has only one group"_s));
+        x = row(r.tables[0], u"Site"_s);
+        QVERIFY(x[2].toInt() == 2 && near(x[3], 50.6667) && near(x[5], 12.5793));
+
+        // Nothing repeated, mistakes in the choice, one group
+        c = {c.table, false, {u"y?"_s}, u"Plot"_s, {}, {}};
+        const UserData plots = db.userData(c, {u"y?"_s, u"Plot"_s});
+        r = compareGroups(plots, c);
+        QVERIFY(r.notes.join(u' ').contains(u"no repeated rows"_s));
+        QVERIFY(!row(r.tables[0], u"Plot"_s)[5].isValid());
+        c.second = u"Plot"_s;
+        QVERIFY_THROWS_EXCEPTION(Error, compareGroups(plots, c));
+        c = {c.table, false, {u"y?"_s}, {}, {}, {}};
+        QVERIFY_THROWS_EXCEPTION(Error, compareGroups(plots, c));
+        QCOMPARE(meanLetters({10, 9, 8.5, 5}, 1.2), (QStringList{u"a"_s, u"ab"_s, u"b"_s, u"c"_s}));
+
+        // Summary and correlations
+        r = summarizeData(data, {u"y?"_s}, {}, {});
+        x = r.tables[0].rows[0];
+        QVERIFY(x[1].toInt() == 32 && x[2].toInt() == 1 && near(x[3], 59.375) && near(x[4], 4.5281));
+        QVERIFY(near(x[7], 52.75) && near(x[8], 56.25) && near(x[9], 59.125) && near(x[10], 62.5) && near(x[11], 69.5));
+        QCOMPARE(summarizeData(data, {u"y?"_s}, u"Variety"_s, u"Site"_s).tables[0].rows.size(), 12);
+        r = correlateData(db.userData(c, {u"y?"_s, u"Double"_s}), {u"y?"_s, u"Double"_s});
+        QCOMPARE(r.tables[0].rows, (Rows{{u"y?"_s, u"Double"_s, qsizetype(32), 1.0, u"< 0.0001"_s}}));
+        QVERIFY_THROWS_EXCEPTION(Error, correlateData(data, {u"y?"_s}));
+    }
+
+    void chosenRows()
+    {
+        const QString path = newPath(u".sqlite"_s);
+        Database db(newPath(u".sqlite"_s));
+        db.createNew(path, Database::Kind::Generic);
+        fillFactorial(db);
+        const QString name = u"My \"trial\" %1"_s;
+        db.chooseRows(name, {1, 2, 3, 40});
+        QCOMPARE(db.dataRowCount(name, true), 3); // there is no row 40
+        QCOMPARE(db.dataRowCount(name, false), 33);
+        QCOMPARE(db.chosenTable(), name);
+        QVERIFY(db.dataChoice().chosenRows);
+        QCOMPARE(db.userData(db.dataChoice(), {u"Plot"_s}).ids, (QList<qint64>{1, 2, 3}));
+        for (const DataColumn &c : db.dataColumns(name, true))
+            QCOMPARE(c.values, 3);
+        // Deleted rows and new names
+        db.deleteUserRows(db.userTable(name), {2});
+        QCOMPARE(db.dataRowCount(name, true), 2);
+        UserTable t = db.userTable(name);
+        t.name = u"Other"_s;
+        db.changeUserTable(name, t);
+        QCOMPARE(db.chosenTable(), u"Other"_s);
+        QCOMPARE(db.dataRowCount(u"Other"_s, true), 2);
+        // Views can be used as well, also their calculated columns
+        db.runManually(u"CREATE VIEW \"Half x\" AS SELECT Variety, \"y?\" / 2 AS half, 'a' AS letter FROM Other"_s, {}, [](const auto &) { return true; });
+        QVERIFY(db.chosenTable().isEmpty());
+        QCOMPARE(db.dataSources(), (QStringList{u"Other"_s, u"Half x"_s}));
+        QCOMPARE(db.userTables(), QStringList{u"Other"_s});
+        const QList<DataColumn> columns = db.dataColumns(u"Half x"_s, false);
+        QCOMPARE(columns.size(), 3);
+        QVERIFY(!columns[0].isNumber() && columns[1].isNumber() && !columns[2].isNumber());
+        QCOMPARE(db.userData({u"Half x"_s, false, {}, {}, {}, {}}, {u"half"_s}).rows.size(), 32);
+        db.runManually(u"DROP VIEW \"Half x\""_s, {}, [](const auto &) { return true; });
+        db.chooseRows(u"Other"_s, {1});
+        db.deleteUserTable(u"Other"_s);
+        QVERIFY(db.chosenTable().isEmpty() && !db.dataChoice().chosenRows);
+    }
+
+    void rowPictures()
+    {
+        const QString path = newPath(u".sqlite"_s);
+        Database db(newPath(u".sqlite"_s));
+        db.createNew(path, Database::Kind::Generic);
+        UserTable t{u"Pots"_s, {{u"Pot"_s, UserColumn::Text, false, true}, {u"Height"_s, UserColumn::Number}}};
+        db.importUserRows(readTable(csv("Pot,Height\nA/1,5\nA2,6\nA3,7\n")), t, u"one"_s);
+        t = db.userTable(u"Pots"_s);
+        QVERIFY(db.canHavePictures(u"Pots"_s));
+        QVERIFY(db.pictures(PictureOf::Row, 1, u"Pots"_s).isEmpty());
+        QStringList files;
+        for (int i = 0; i < 3; ++i) {
+            files << newPath(u".png"_s);
+            QImage image(8, 8, QImage::Format_RGB32);
+            image.fill(QColor(80 * i, 10, 10));
+            QVERIFY(image.save(files.last()));
+        }
+        const auto picture = [&](qint64 id, int file) { return NewPicture{PictureOf::Row, id, files[file], u"2024-05-0"_s + QString::number(file + 1), {}, u"Pots"_s}; };
+        QCOMPARE(db.addPictures({picture(1, 0), picture(1, 1), picture(2, 1), picture(1, 0)}).added, 3);
+        QCOMPARE(db.userTables(), QStringList{u"Pots"_s}); // not one of the user
+        QCOMPARE(db.rowPictures(u"pots"_s), (QHash<qint64, int>{{1, 2}, {2, 1}}));
+        const QList<Picture> shown = db.pictures(PictureOf::Row, 1, u"Pots"_s);
+        QCOMPARE(shown.size(), 2);
+        QCOMPARE(shown[0].date, u"2024-05-02"_s);
+        QVERIFY(shown[0].file.startsWith("A_1_"_L1));
+        QVERIFY(QFileInfo::exists(db.pictureFile(shown[0].file)));
+        db.changePicture(shown[0].id, {}, u"note"_s);
+        QCOMPARE(db.pictures(PictureOf::Row, 1, u"Pots"_s).last().note, u"note"_s);
+        // Files are matched by the key
+        const QHash<QString, qint64> names = db.rowNames(t);
+        QCOMPARE(names.value(u"A2"_s), 2);
+        QCOMPARE(PlotNames(names.keys()).plotOf(u"a_1 front.jpg"_s), u"A/1"_s);
+
+        // The import cannot be taken back under the pictures
+        QVERIFY_THROWS_EXCEPTION(Error, db.undoLastImport());
+        QCOMPARE(db.userRowCount(u"Pots"_s), 3);
+
+        // They follow the table, and go with the rows
+        t.name = u"Plants"_s;
+        db.changeUserTable(u"Pots"_s, t);
+        QCOMPARE(db.pictures(PictureOf::Row, 1, u"Plants"_s).size(), 2);
+        const QString copy = newPath(u".sqlite"_s);
+        QCOMPARE(db.saveAs(copy), 0);
+        QCOMPARE(db.pictures(PictureOf::Row, 2, u"Plants"_s).size(), 1);
+        QVERIFY(QFileInfo::exists(db.pictureFile(db.pictures(PictureOf::Row, 2, u"Plants"_s)[0].file)));
+        db.deleteUserRows(db.userTable(u"Plants"_s), {1});
+        QCOMPARE(db.rowPictures(u"Plants"_s), (QHash<qint64, int>{{2, 1}}));
+        QVERIFY(!QFileInfo::exists(db.pictureFolder() + u'/' + shown[1].file));
+        QVERIFY(!db.pictureFile(shown[1].file).isEmpty()); // in the folder Removed
+        db.runManually(u"DELETE FROM Plants WHERE Pot = 'A2'"_s, {}, [](const auto &) { return true; });
+        QVERIFY(db.rowPictures(u"Plants"_s).isEmpty());
+        db.runManually(u"CREATE TABLE plain (x TEXT)"_s, {}, [](const auto &) { return true; });
+        QVERIFY(!db.canHavePictures(u"plain"_s));
+        QVERIFY_THROWS_EXCEPTION(Error, db.createUserTable({u"wheatdb_pictures"_s, {{u"x"_s}}}));
+    }
+
+    void tableLookups()
+    {
+        Database db(newPath(u".sqlite"_s));
+        db.createNew(newPath(u".sqlite"_s), Database::Kind::Generic);
+        QVERIFY(lookupOverview(db).contains(u"no tables"_s));
+        fillFactorial(db);
+        const QString overview = lookupOverview(db);
+        QVERIFY(overview.contains(u"\"My \"trial\" %1\", 33 rows"_s) && overview.contains(u"\"y?\" (number)"_s));
+        const auto go = [] { return true; };
+        const QString name = u"my \"trial\" %1"_s; // in another case
+        QCOMPARE(lookupTools(Database::Kind::Generic).size(), 5);
+        LookupResult r = runLookup(db, u"table_columns"_s, {{u"table"_s, name}}, go);
+        QCOMPARE(r.tables[0].rows.size(), 7);
+        const QJsonObject all{{u"table"_s, name}, {u"columns"_s, u"Y?"_s}, {u"group"_s, u"variety"_s}, {u"block"_s, u"Rep"_s}};
+        r = runLookup(db, u"compare_groups"_s, all, go);
+        QCOMPARE(r.tables[0].title, u"Analysis of variance"_s);
+        QVERIFY(r.text.contains(u"### Means of Variety"_s) && r.text.contains(u"| V4 |"_s));
+        QJsonObject some = all;
+        some.insert(u"where"_s, u"\"Site\" = 2 -- only this one"_s);
+        r = runLookup(db, u"summarize"_s, some, go);
+        QCOMPARE(r.tables[0].rows.size(), 4);
+        qint64 values = 0;
+        for (const QVariantList &row : std::as_const(r.tables[0].rows))
+            values += row[2].toLongLong();
+        QCOMPARE(values, 8); // of 9 rows
+        Rows saved;
+        runLookup(db, u"correlate"_s, {{u"table"_s, name}, {u"columns"_s, QJsonArray{u"y?"_s, u"Double"_s}}}, go, [&](const QVariantList &row) { saved << row; });
+        QCOMPARE(saved.size(), 2);
+        r = runLookup(db, u"query"_s, {{u"sql"_s, u"SELECT COUNT(*) AS n FROM \"My \"\"trial\"\" %1\""_s}}, go);
+        QCOMPARE(r.tables[0].rows[0][0].toInt(), 33);
+        const auto error = [&](const QString &tool, const QJsonObject &a) {
+            try {
+                runLookup(db, tool, a, go);
+            } catch (const Error &e) {
+                return e.message();
+            }
+            return QString();
+        };
+        QVERIFY(error(u"summarize"_s, {{u"table"_s, u"x"_s}}).contains(u"The tables are"_s));
+        QVERIFY(error(u"summarize"_s, {{u"table"_s, name}, {u"columns"_s, u"Yield"_s}}).contains(u"y?"_s));
+        QVERIFY(error(u"summarize"_s, {{u"table"_s, name}, {u"columns"_s, u"Variety"_s}}).contains(u"no numbers"_s));
+        some.insert(u"where"_s, u"1); DELETE FROM \"My \"\"trial\"\" %1\"; SELECT (1"_s);
+        QVERIFY(!error(u"summarize"_s, some).isEmpty());
+        QVERIFY(error(u"find_lines"_s, {}).contains(u"no tool"_s));
+        QCOMPARE(db.userRowCount(u"My \"trial\" %1"_s), 33);
+
+        // For a report
+        const QString report = tableReport(db, {u"My \"trial\" %1"_s, false, {u"y?"_s, u"Double"_s}, u"Variety"_s, {}, u"Rep"_s}, 25);
+        QVERIFY(report.contains(u"### Summary"_s) && report.contains(u"### Analysis of variance"_s) && report.contains(u"### Correlations"_s));
+        const QString few = tableReport(db, {u"My \"trial\" %1"_s, false, {u"y?"_s}, u"Plot"_s, {}, {}}, 10);
+        QVERIFY(few.contains(u"The 10 highest and 5 lowest of 32"_s));
+        QVERIFY_THROWS_EXCEPTION(Error, tableReport(db, {u"My \"trial\" %1"_s, false, {}, {}, {}, {}}, 25));
+    }
+
+    void tableInR()
+    {
+        for (const RTemplate &t : rTemplates(Database::Kind::Generic))
+            QVERIFY(!rTemplateText(t).isEmpty());
+        if (findRscript().isEmpty())
+            QSKIP("R is not installed");
+        Database db(newPath(u".sqlite"_s));
+        db.createNew(newPath(u".sqlite"_s), Database::Kind::Generic);
+        fillFactorial(db);
+        const DataChoice c{u"My \"trial\" %1"_s, false, {u"y?"_s, u"Double"_s}, u"Variety"_s, u"Site"_s, u"Rep"_s};
+        // All at the same time, as each waits for R
+        struct Run {
+            RRunner runner;
+            QString text;
+            bool good = false, done = false;
+        };
+        const auto start = [&](Run &run, const DataChoice &choice, const QString &script) {
+            connect(&run.runner, &RRunner::output, this, [&run](const QString &s) { run.text += s; });
+            connect(&run.runner, &RRunner::finished, this, [&run](bool ok, bool) { run.good = ok; run.done = true; });
+            run.runner.start(tableInput(db, choice, u"y?"_s), script);
+        };
+        const auto script = [](const QString &file) { return rTemplateText({{}, file}); };
+        Run own, anova, pca, blank;
+        start(own, c, u"d <- with_value()\ncat(value, values, group, second, block, block_within, nrow(data), nrow(d), class(data$Sown), sum(d$y))\n"_s);
+        start(anova, c, script(u"table_anova"_s));
+        start(pca, c, script(u"table_pca"_s));
+        start(blank, {c.table, false, {}, {}, {}, {}}, script(u"table_blank"_s));
+        QVERIFY(QTest::qWaitFor([&] { return own.done && anova.done && pca.done && blank.done; }, 60000));
+        QVERIFY2(own.good && own.text.contains(u"y? y? Double Variety Site Rep FALSE 33 32 Date 1900"_s), qPrintable(own.text));
+        QVERIFY2(anova.good && anova.runner.plots().size() == 1, qPrintable(anova.text));
+        const Table means = readTable(anova.runner.resultFile());
+        QCOMPARE(means.rows.size(), 4);
+        QCOMPARE(means.at(0, u"group"_s).toString(), u"V4"_s);
+        QVERIFY2(pca.good, qPrintable(pca.text));
+        QVERIFY2(blank.good, qPrintable(blank.text));
+    }
+
+    void genericImport()
+    {
+        Database db(newPath(u".sqlite"_s));
+        const QString path = newPath(u".sqlite"_s);
+        db.createNew(path, Database::Kind::Generic);
+        const auto content = [&](const QString &table) {
+            QStringList rows;
+            db.userRows(db.userTable(table), [&](const QVariantList &row) {
+                QStringList cells;
+                for (const QVariant &v : row)
+                    cells << cellText(v);
+                rows << cells.join(u'|');
+            });
+            return rows;
+        };
+        UserTable t{u"Fridge"_s, {{u"Box"_s, UserColumn::Text, false, true}, {u"Slot"_s, UserColumn::Whole, false, true},
+                                  {u"Weight"_s, UserColumn::Number}, {u"Added"_s, UserColumn::Date}}};
+        // All mistakes at once
+        const Table bad = readTable(csv("Box,Slot,Weight,Added\nA,1,heavy,soon\nA,1,2,2024-01-01\n,2.5,,\nA,2,1,2024-01-01 10:30\n,,,\nA,2,1,\nA,2,1,\n"));
+        const QList<ImportProblem> problems = db.checkUserRows(bad, t);
+        QStringList found;
+        for (const ImportProblem &p : problems)
+            found << QString::number(p.row) + p.column;
+        QCOMPARE(found, (QStringList{u"2Weight"_s, u"2Added"_s, u"4Slot"_s, u"4Box"_s, u"5Added"_s, u"8"_s}));
+        QVERIFY_THROWS_EXCEPTION(ImportError, db.importUserRows(bad, t, u"bad"_s));
+        QVERIFY(db.userTables().isEmpty());
+
+        // The first import makes the table.
+        auto result = db.importUserRows(readTable(csv("Box,Slot,Weight,Added\nA,1,1.25,1/2/2024\n,,,\nA,2,NA,\n")), t, u"one"_s);
+        QCOMPARE(result.added, 2);
+        QCOMPARE(content(u"Fridge"_s), (QStringList{u"1|A|1|1.25|2024-01-02"_s, u"2|A|2||"_s}));
+        QVERIFY(db.userTable(u"Fridge"_s).changeable);
+        db.undoLastImport();
+        QVERIFY(db.userTables().isEmpty());
+        QVERIFY(db.lastImport().what.isEmpty());
+
+        // The next one updates known rows, adds others and a column. Blank cells change nothing.
+        db.importUserRows(readTable(csv("Box,Slot,Weight,Added\nA,1,1.25,1/2/2024\nA,2,7,\n")), t, u"one"_s);
+        const QStringList before = content(u"Fridge"_s);
+        t = db.userTable(u"Fridge"_s);
+        UserTable wider = t;
+        wider.columns << UserColumn{u"Owner 'x'"_s};
+        const Table more = readTable(csv("Slot,Box,Weight,Owner 'x'\n1,A,1.5,Kim\n2,A,,\n1,B,3,Lee\n"));
+        result = db.importUserRows(more, wider, u"two"_s);
+        QCOMPARE(QList<int>({result.added, result.updated, result.unchanged}), QList<int>({1, 1, 1}));
+        QCOMPARE(result.newColumns, QStringList{u"Owner 'x'"_s});
+        QCOMPARE(content(u"Fridge"_s), (QStringList{u"1|A|1|1.5|2024-01-02|Kim"_s, u"2|A|2|7.0||"_s, u"3|B|1|3.0||Lee"_s}));
+        QVERIFY(db.userTable(u"Fridge"_s).changeable);
+        QVERIFY_THROWS_EXCEPTION(ImportError, db.importUserRows(readTable(csv("Box,Weight\nA,1\n")), t, u"no key"_s));
+        db.undoLastImport();
+        QCOMPARE(content(u"Fridge"_s), before);
+        QCOMPARE(db.userTable(u"Fridge"_s).createSql(), t.createSql());
+
+        // Values added later prevent it, and changing the table makes it impossible.
+        db.importUserRows(more, wider, u"two"_s);
+        db.saveUserRow(wider, 2, {u"A"_s, 2, 7, {}, u"Ann"_s});
+        const QStringList later = content(u"Fridge"_s);
+        QVERIFY_THROWS_EXCEPTION(Error, db.undoLastImport());
+        QCOMPARE(content(u"Fridge"_s), later);
+        wider = db.userTable(u"Fridge"_s);
+        wider.columns[4].name = u"Owner"_s;
+        db.changeUserTable(u"Fridge"_s, wider);
+        QVERIFY(db.lastImport().what.isEmpty());
+        QCOMPARE(content(u"Fridge"_s), later);
+
+        db.importUserRows(readTable(csv("x\n1\n")), {u"Other"_s, {{u"x"_s, UserColumn::Whole}}}, u"three"_s);
+        db.importUserRows(readTable(csv("x\n1\n2\n")), db.userTable(u"Other"_s), u"four"_s); // no key: all are added
+        QCOMPARE(content(u"Other"_s), (QStringList{u"1|1"_s, u"2|1"_s, u"3|2"_s}));
+        db.undoLastImport();
+        QCOMPARE(content(u"Other"_s), QStringList{u"1|1"_s});
+
+        // More columns than SQLite joins in one command
+        QByteArray names = "id", first = "1", second = "1";
+        UserTable wide{u"Wide"_s, {{u"id"_s, UserColumn::Whole, false, true}}};
+        for (int i = 1; i < 700; ++i) {
+            names += ",c" + QByteArray::number(i);
+            first += ',' + QByteArray::number(i);
+            second += ',' + QByteArray::number(i + 1);
+            wide.columns << UserColumn{u"c%1"_s.arg(i), UserColumn::Whole};
+        }
+        db.importUserRows(readTable(csv(names + '\n' + first + '\n')), wide, u"wide"_s);
+        const QStringList wideRows = content(u"Wide"_s);
+        db.importUserRows(readTable(csv(names + '\n' + second + '\n')), wide, u"wide"_s);
+        QVERIFY(content(u"Wide"_s) != wideRows);
+        db.undoLastImport();
+        QCOMPARE(content(u"Wide"_s), wideRows);
     }
 
     void chartStatistics()

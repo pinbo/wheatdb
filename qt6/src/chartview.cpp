@@ -2,6 +2,7 @@
 
 #include "tablereader.h"
 
+#include <QHash>
 #include <QMouseEvent>
 #include <QPageSize>
 #include <QPainter>
@@ -150,6 +151,51 @@ QString shortNumber(double v)
 }
 
 } // namespace
+
+void orderByMedian(QList<Chart::Group> &groups, int order)
+{
+    if (order == 0)
+        return;
+    QHash<QString, double> medians;
+    for (const auto &g : std::as_const(groups)) {
+        QList<double> values;
+        for (const auto &m : g.marks)
+            values << m.y;
+        medians.insert(g.name, boxStats(values).median);
+    }
+    std::stable_sort(groups.begin(), groups.end(), [&](const auto &a, const auto &b) {
+        return order == 1 ? medians[a.name] > medians[b.name] : medians[a.name] < medians[b.name];
+    });
+}
+
+bool keepThreeGroups(QList<Chart::Group> &groups)
+{
+    if (groups.size() <= 3)
+        return false;
+    QList<Chart::Group> bySize = groups;
+    std::stable_sort(bySize.begin(), bySize.end(), [](const auto &a, const auto &b) { return a.marks.size() > b.marks.size(); });
+    const QStringList large{bySize[0].name, bySize[1].name, bySize[2].name};
+    QList<Chart::Group> kept;
+    Chart::Group other{u"%1 other groups"_s.arg(groups.size() - 3), {}, false};
+    for (const auto &g : std::as_const(groups)) {
+        if (large.contains(g.name))
+            kept << g;
+        else
+            other.marks << g.marks;
+    }
+    groups = kept << other;
+    return true;
+}
+
+QString chartNumber(double v)
+{
+    return QString::number(v, 'g', std::abs(v) >= 1000 ? 6 : 4);
+}
+
+QString pText(double p)
+{
+    return p < 0.0001 ? u"P < 0.0001"_s : u"P = "_s + QString::number(p, 'f', 4);
+}
 
 ChartView::ChartView(QWidget *parent) : QWidget(parent)
 {

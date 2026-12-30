@@ -83,6 +83,12 @@ QString onlyArgument(const QCommandLineParser &parser, const QString &name)
     return parser.positionalArguments().constFirst();
 }
 
+void needBreeding(const Database &db)
+{
+    if (db.kind() != Database::Kind::Breeding)
+        throw Error(u"%1 is a generic database. This command needs a breeding database."_s.arg(db.path()));
+}
+
 int runCommand(const QString &command, QStringList arguments)
 {
     QTextStream out(stdout);
@@ -128,6 +134,7 @@ int runCommand(const QString &command, QStringList arguments)
         trial.locationCode = required(parser, u"loc-code"_s);
         trial.locationName = required(parser, u"loc-name"_s);
         Database db(parser.value(u"db"_s));
+        needBreeding(db);
         QStringList warnings;
         const int count = db.importFieldBook(file, trial, &warnings);
         for (const QString &w : std::as_const(warnings))
@@ -138,6 +145,7 @@ int runCommand(const QString &command, QStringList arguments)
         parser.process(arguments);
         const QString file = onlyArgument(parser, u"file"_s);
         Database db(parser.value(u"db"_s));
+        needBreeding(db);
         QStringList warnings;
         const int count = db.importKasp(file, &warnings);
         for (const QString &w : std::as_const(warnings))
@@ -155,6 +163,7 @@ int runCommand(const QString &command, QStringList arguments)
         const QString code = onlyArgument(parser, u"trial_code"_s);
         const QString pdf = parser.value(u"output"_s);
         Database db(parser.value(u"db"_s));
+        needBreeding(db);
         LabelDesign design = LabelDesign::standard();
         if (parser.isSet(u"design"_s)) {
             const QJsonObject saved = savedChoices(u"labelDesigns"_s);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(WheatDB VERSION 0.2.2 LANGUAGES CXX)
+project(WheatDB VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,7 +32,7 @@ qt_add_library(wheatcore STATIC
     src/keystore.cpp src/keystore.h
     src/labels.cpp src/labels.h
     src/linereport.cpp src/linereport.h
-    src/lookup.cpp src/lookup.h
+    src/lookup.cpp src/lookup.h src/lookupparts.h
     src/manualsql.cpp
     src/pedigree.cpp src/pedigree.h
     src/pictures.cpp src/pictures.h
@@ -42,8 +42,12 @@ qt_add_library(wheatcore STATIC
     src/settings.cpp src/settings.h
     src/sql.cpp src/sql.h
     src/statistics.cpp src/statistics.h
+    src/tablelookup.cpp
     src/tablereader.cpp src/tablereader.h
     src/trialimport.cpp src/trialimport.h
+    src/userdata.cpp src/userdata.h
+    src/usertable.cpp src/usertable.h
+    src/usertables.cpp
     src/xlsreader.cpp src/xlsreader.h
 )
 target_include_directories(wheatcore PUBLIC src)
@@ -84,13 +88,17 @@ qt_add_executable(WheatDB
     src/aisettings.cpp src/aisettings.h
     src/askpanel.cpp src/askpanel.h
     src/assistantpage.cpp src/assistantpage.h
+    src/chartpanel.cpp src/chartpanel.h
     src/chartspage.cpp src/chartspage.h
     src/chartview.cpp src/chartview.h
     src/columnimport.cpp src/columnimport.h
     src/newtraits.cpp src/newtraits.h
     src/problemsdialog.cpp src/problemsdialog.h
     src/comparepage.cpp src/comparepage.h
+    src/dataanalysis.cpp src/dataanalysis.h
+    src/datacharts.cpp src/datacharts.h
     src/datacheckpage.cpp src/datacheckpage.h
+    src/datachooser.cpp src/datachooser.h
     src/dialogs.cpp src/dialogs.h
     src/importdialog.cpp src/importdialog.h
     src/labeldialog.cpp src/labeldialog.h
@@ -104,6 +112,8 @@ qt_add_executable(WheatDB
     src/rpage.cpp src/rpage.h
     src/searchpage.cpp src/searchpage.h
     src/sqlpage.cpp src/sqlpage.h
+    src/tabledialogs.cpp src/tabledialogs.h
+    src/tablespage.cpp src/tablespage.h
     src/trialchooser.cpp src/trialchooser.h
     src/trialpages.cpp src/trialpages.h
     src/widgets.cpp src/widgets.h

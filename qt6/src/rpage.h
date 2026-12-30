@@ -5,12 +5,14 @@
 #include <QElapsedTimer>
 #include <QPixmap>
 
+class DataChooser;
 class QPlainTextEdit;
 class QTabWidget;
 class RRunner;
+struct RInput;
 class TrialChooser;
 
-// Analyses of the selected trials in R, with scripts to start from.
+// Analyses in R of the selected trials, or of a table of a generic database, with scripts to start from.
 class RPage : public Page {
     Q_OBJECT
 public:
@@ -30,11 +32,14 @@ private:
     void finished(bool ok, bool stopped);
     void showPlot(int index);
     void scalePlot();
+    RInput input() const; // throws an Error if nothing is selected
     void openInRStudio();
     void findR();
 
     RRunner *m_runner;
-    TrialChooser *m_trials;
+    TrialChooser *m_trials = nullptr; // one of these
+    DataChooser *m_data = nullptr;
+    QString m_savedGroup;
     QComboBox *m_trait;
     QComboBox *m_scripts;
     QPushButton *m_delete;

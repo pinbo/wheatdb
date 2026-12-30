@@ -8,6 +8,7 @@
 
 class AiChooser;
 class AskPanel;
+class DataChooser;
 class QPlainTextEdit;
 class QSpinBox;
 class QTabWidget;
@@ -32,10 +33,13 @@ private:
     void finished(const QString &error);
     void showReport(const QString &markdown);
     void saveReport();
-    ReportScope scope() const;
+    QString results(); // of the chosen data, as text
 
     AiClient *m_client;
-    TrialChooser *m_trials;
+    QString chosenName() const; // of the trial or table, or how many
+
+    TrialChooser *m_trials = nullptr; // one of these
+    DataChooser *m_data = nullptr;
     AiChooser *m_chooser;
     AskPanel *m_ask;
     QComboBox *m_kind;

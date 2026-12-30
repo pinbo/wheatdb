@@ -7,6 +7,7 @@
 #include "sql.h"
 #include "fieldmodel.h"
 #include "tablereader.h"
+#include "userdata.h"
 
 #include <QHash>
 #include <QSet>
@@ -40,7 +41,6 @@ struct TrialInfo {
     QString environment = QStringLiteral("Field");
 };
 
-using Rows = QList<QVariantList>;
 
 struct Trait {
     qint64 id = 0;
@@ -148,7 +148,7 @@ MarkerMatch matchAllele(const QString &call, const QString &favorable);
 QString buildPedigree(const QString &female, const QString &male, const QString &crossType,
                       const QString &backcrossGeneration = {});
 
-enum class PictureOf { Line, Plot, Trial };
+enum class PictureOf { Line, Plot, Trial, Row }; // Row: of a table of a generic database
 
 struct Picture {
     qint64 id = 0;
@@ -168,12 +168,16 @@ struct NewPicture {
     QString file;
     QString date = {}; // if empty, from the camera or the file name
     QString note = {};
+    QString table = {}; // of a row
 };
 
 class RowReader;
 
 class Database {
 public:
+    // A generic database has only the tables that the user defines, see userTables().
+    enum class Kind { Breeding, Generic };
+    Kind kind() const { return m_kind; }
     using Progress = std::function<bool(int, int)>; // done, total; false stops
     static QString defaultPath();
 
@@ -181,7 +185,7 @@ public:
     explicit Database(const QString &path = defaultPath());
     // Switch to another file. If that fails, the current database stays open.
     void openExisting(const QString &path);
-    void createNew(const QString &path);
+    void createNew(const QString &path, Kind kind = Kind::Breeding);
     // Copies everything with the pictures, then works in the copy. Returns how many files of pictures were missing.
     int saveAs(const QString &path, const Progress &progress = {});
     ~Database();
@@ -386,7 +390,7 @@ public:
     // Removed ones are moved to a folder inside it, so that backups still find them.
     QString pictureFolder() const;
     QString pictureFile(const QString &name) const; // full path, empty if it is missing
-    QList<Picture> pictures(PictureOf kind, qint64 id);
+    QList<Picture> pictures(PictureOf kind, qint64 id, const QString &table = {}); // the table of a row
     QHash<qint64, int> linePictures(); // number by line, with those of its plots
     QHash<qint64, int> plotPictures(qint64 trialId);
     struct AddedPictures {
@@ -396,9 +400,43 @@ public:
     AddedPictures addPictures(const QList<NewPicture> &pictures, const Progress &progress = {});
     void changePicture(qint64 id, const QString &date, const QString &note);
     void removePictures(const QList<qint64> &ids);
+    // For a table of a generic database: whether its rows can have pictures, how many they have, and the names in the
+    // key columns by which the files of pictures are matched to rows.
+    bool canHavePictures(const QString &table);
+    QHash<qint64, int> rowPictures(const QString &table);
+    QHash<QString, qint64> rowNames(const UserTable &table); // -1 if several rows have the name
 
     qint64 addSeedLot(const QVariantMap &values, double weight);
     void adjustSeed(qint64 seedLotId, double change, const QString &reason);
+
+    // The tables of a generic database, also those made with SQL commands. Rows are found by their number (rowid).
+    QStringList userTables();
+    UserTable userTable(const QString &name);
+    qint64 userRowCount(const QString &table);
+    void createUserTable(const UserTable &table);
+    void changeUserTable(const QString &name, const UserTable &table); // keeps the rows, or throws an Error if they do not fit
+    void deleteUserTable(const QString &name);
+    void userRows(const UserTable &table, const RowSink &sink); // the number, then the values
+    QVariantList userRow(const UserTable &table, qint64 id);
+    qint64 saveUserRow(const UserTable &table, qint64 id, const QVariantList &values); // an id of 0 adds a row
+    void deleteUserRows(const UserTable &table, const QList<qint64> &ids);
+    // Imports a file whose columns have the names of the table's. The table is made if there is none with its name, and
+    // columns it does not have yet are added. Rows with a known key are updated, and blank cells change nothing.
+    struct UserImportResult {
+        int added = 0, updated = 0, unchanged = 0;
+        QStringList newColumns;
+    };
+    UserImportResult importUserRows(const Table &file, const UserTable &table, const QString &source);
+    QList<ImportProblem> checkUserRows(const Table &file, const UserTable &table); // everything that prevents it
+
+    // Data for charts, analyses, R and the assistant: the tables, and views made with SQL commands.
+    QStringList dataSources();
+    QList<DataColumn> dataColumns(const QString &table, bool chosenRows);
+    qint64 dataRowCount(const QString &table, bool chosenRows);
+    UserData userData(const DataChoice &choice, const QStringList &columns);
+    void chooseRows(const QString &table, const QList<qint64> &ids); // kept until the database is closed
+    QString chosenTable() const { return m_chosenTable; }            // empty if no rows are chosen
+    DataChoice &dataChoice() { return m_choice; }
 
     SqlLog &sqlLog() { return m_log; }
     Rows tableColumns(); // table, column and type
@@ -442,12 +480,21 @@ private:
     void transaction(const std::function<void()> &body); // may be nested
     // A transaction that records what it changes, for undoLastImport(). It must write to the change log.
     void importTransaction(const std::function<void()> &body);
+    void watchTable(const QString &table); // for importTransaction()
+    void noteStructure(const QString &table, const QString &column = {}); // made by the running import
+    void forgetImport(const QString &table = {}); // the last one cannot be undone any more, if it changed this table
     enum class Mode { OpenOrCreate, Existing, New };
-    void open(const QString &path, Mode mode);
+    void open(const QString &path, Mode mode, Kind newKind = Kind::Breeding);
+    void makeGenericSchema();
+    struct UserImport;
+    UserImport readUserRows(const Table &file, const UserTable &table);
     void migrate(bool existing);
     void log(const QString &action, const QString &item, const QString &details = {});
-    QStringList takePictures(const QString &condition, qint64 id); // removes the records, returns the files
+    QStringList takePictures(const QString &condition, const QVariant &value); // removes the records, returns the files
     void putAway(const QStringList &files); // those without a record
+    QString pictureTable() const { return m_kind == Kind::Generic ? QStringLiteral("wheatdb_pictures") : QStringLiteral("pictures"); }
+    void forgetLostPictures(); // of rows that an SQL command deleted
+    bool hasPictureTable(); // a generic database gets it with the first picture
     int copyPictures(const QString &database, const Progress &progress, QStringList *written);
     int storeValues(qint64 plotId, const Table &table, qsizetype row, const QList<Trait> &traits, bool firstRow,
                     QStringList *warnings);
@@ -458,6 +505,8 @@ private:
     QVariant locationId(const QString &code, const QString &name, const QString &environment);
 
     QString m_path;
+    Kind m_kind = Kind::Breeding;
+    QStringList m_watched; // triggers of the running import
     QString m_connection;
     QSqlDatabase m_db;
     bool m_inTransaction = false;
@@ -468,6 +517,8 @@ private:
                                AnalysisModel::Terms terms, Analysis &result);
     SqlLog m_log;
     Subset m_subset;
+    DataChoice m_choice;
+    QString m_chosenTable;
 };
 
 QStringList foundColumns(const Database::SearchResult &found); // of the rows without the id

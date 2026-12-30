@@ -829,7 +829,7 @@ void ListPage::importLocations(QString file)
 
 HistoryPage::HistoryPage(Database &db) : Page(db)
 {
-    m_search = searchBox(u"Line, plot, trait, trial or action..."_s);
+    m_search = searchBox(db.kind() == Database::Kind::Generic ? u"Table, row or action..."_s : u"Line, plot, trait, trial or action..."_s);
     connect(m_search, &QLineEdit::textChanged, this, &HistoryPage::refresh);
     m_table = new DataTable(u"history"_s);
     auto *filters = new QHBoxLayout;

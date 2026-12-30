@@ -26,6 +26,8 @@ Written in C++ with Qt 6.
 - **Markers**: KASP plates, and a lines × markers view colored by favorable allele
 - **Seed inventory**: seed lots with a record of every withdrawal
 - **Labels**: plot labels with QR code and Code 128, in any size, made with [Typst](https://typst.app)
+- **Generic databases** for anything else: make your own tables from a file or by defining the columns,
+  then use charts, analyses, labels, pictures, R and the AI assistant on the rows and columns you choose
 - **SQL**: see the commands the program runs, and run your own with the choice to undo changes
 - **Tables** with column filters, color scales and CSV export
 

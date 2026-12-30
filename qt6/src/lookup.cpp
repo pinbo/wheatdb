@@ -1,6 +1,7 @@
 #include "lookup.h"
 
 #include "comparison.h"
+#include "lookupparts.h"
 #include "report.h"
 
 #include <QDate>
@@ -14,18 +15,11 @@
 
 using namespace Qt::StringLiterals;
 
+using namespace lookup;
+
 namespace {
 
-constexpr double missing = std::numeric_limits<double>::quiet_NaN();
-constexpr qsizetype modelRows = 40, modelSize = 12000; // of a table for the model
-
-QVariant rounded(double x)
-{
-    if (std::isnan(x))
-        return {};
-    const double size = std::abs(x);
-    return QString::number(x, 'f', size >= 1000 ? 0 : size >= 100 ? 1 : 2).toDouble();
-}
+constexpr qsizetype modelSize = 12000; // of a table for the model
 
 QString line(const QStringList &cells)
 {
@@ -42,8 +36,13 @@ QString shortText(const QVariant &value) // without decimals that only cost spac
     return cellText(value).left(300);
 }
 
-// The start of the table. Columns that are blank in these rows are left out.
-QString markdown(const LookupTable &t, qsizetype most = modelRows)
+} // namespace
+
+// ---- Shared with the look-ups in tables ----
+
+namespace lookup {
+
+QString markdown(const LookupTable &t, qsizetype most)
 {
     if (t.rows.isEmpty())
         return u"No rows.\n\n"_s;
@@ -96,6 +95,64 @@ QString first(const QJsonValue &value)
 bool same(const QString &a, const QString &b)
 {
     return a.compare(b, Qt::CaseInsensitive) == 0;
+}
+
+LookupResult query(Database &db, const QJsonObject &a, const Database::KeepGoing &keepGoing, const RowSink &all)
+{
+    const QStringList statements = splitSql(a["sql"_L1].toString());
+    if (statements.size() != 1)
+        throw Error(u"Give one SQL command in sql."_s);
+    static const QRegularExpression reading(u"^\\s*(SELECT|WITH)\\b"_s, QRegularExpression::CaseInsensitiveOption);
+    if (!reading.match(statements[0]).hasMatch() || !isReadingSql(statements[0]))
+        throw Error(u"Only SELECT is possible. The data cannot be changed from here."_s);
+    LookupResult r{first(a["title"_L1]), {}, {}};
+    if (r.title.isEmpty())
+        r.title = u"SQL query"_s;
+    LookupTable t{u"Result"_s, {}, {}};
+    const auto columns = [&](const QStringList &names) {
+        t.columns = names;
+        if (all)
+            all(QVariantList(names.cbegin(), names.cend()));
+    };
+    db.readManually(statements[0], keepGoing, [&](const QVariantList &row) {
+        ++t.total;
+        if (t.rows.size() < LookupTable::limit)
+            t.rows << row;
+        if (all)
+            all(row);
+    }, columns);
+    r.text = markdown(t) + u"```sql\n%1\n```\n"_s.arg(statements[0].trimmed());
+    r.tables << t;
+    return r;
+}
+
+QJsonObject parameter(const QString &type, const QString &description)
+{
+    if (type == "list"_L1)
+        return {{u"type"_s, u"array"_s}, {u"items"_s, QJsonObject{{u"type"_s, u"string"_s}}}, {u"description"_s, description}};
+    return {{u"type"_s, type}, {u"description"_s, description}};
+}
+
+QJsonObject tool(const QString &name, const QString &description, const QJsonObject &parameters, const QStringList &required)
+{
+    return {{u"type"_s, u"function"_s},
+            {u"function"_s, QJsonObject{{u"name"_s, name}, {u"description"_s, description},
+                                        {u"parameters"_s, QJsonObject{{u"type"_s, u"object"_s}, {u"properties"_s, parameters},
+                                                                      {u"required"_s, QJsonArray::fromStringList(required)}}}}}};
+}
+
+} // namespace lookup
+
+namespace {
+
+constexpr double missing = std::numeric_limits<double>::quiet_NaN();
+
+QVariant rounded(double x)
+{
+    if (std::isnan(x))
+        return {};
+    const double size = std::abs(x);
+    return QString::number(x, 'f', size >= 1000 ? 0 : size >= 100 ? 1 : 2).toDouble();
 }
 
 int distance(const QString &a, const QString &b) // letters to change, add or remove
@@ -676,56 +733,12 @@ LookupResult extractData(Database &db, const QJsonObject &a, const RowSink &all)
     return r;
 }
 
-LookupResult query(Database &db, const QJsonObject &a, const Database::KeepGoing &keepGoing, const RowSink &all)
-{
-    const QStringList statements = splitSql(a["sql"_L1].toString());
-    if (statements.size() != 1)
-        throw Error(u"Give one SQL command in sql."_s);
-    static const QRegularExpression reading(u"^\\s*(SELECT|WITH)\\b"_s, QRegularExpression::CaseInsensitiveOption);
-    if (!reading.match(statements[0]).hasMatch() || !isReadingSql(statements[0]))
-        throw Error(u"Only SELECT is possible. The data cannot be changed from here."_s);
-    LookupResult r{first(a["title"_L1]), {}, {}};
-    if (r.title.isEmpty())
-        r.title = u"SQL query"_s;
-    LookupTable t{u"Result"_s, {}, {}};
-    const auto columns = [&](const QStringList &names) {
-        t.columns = names;
-        if (all)
-            all(QVariantList(names.cbegin(), names.cend()));
-    };
-    db.readManually(statements[0], keepGoing, [&](const QVariantList &row) {
-        ++t.total;
-        if (t.rows.size() < LookupTable::limit)
-            t.rows << row;
-        if (all)
-            all(row);
-    }, columns);
-    r.text = markdown(t) + u"```sql\n%1\n```\n"_s.arg(statements[0].trimmed());
-    r.tables << t;
-    return r;
-}
-
-// ---- Descriptions ----
-
-QJsonObject parameter(const QString &type, const QString &description)
-{
-    if (type == "list"_L1)
-        return {{u"type"_s, u"array"_s}, {u"items"_s, QJsonObject{{u"type"_s, u"string"_s}}}, {u"description"_s, description}};
-    return {{u"type"_s, type}, {u"description"_s, description}};
-}
-
-QJsonObject tool(const QString &name, const QString &description, const QJsonObject &parameters, const QStringList &required = {})
-{
-    return {{u"type"_s, u"function"_s},
-            {u"function"_s, QJsonObject{{u"name"_s, name}, {u"description"_s, description},
-                                        {u"parameters"_s, QJsonObject{{u"type"_s, u"object"_s}, {u"properties"_s, parameters},
-                                                                      {u"required"_s, QJsonArray::fromStringList(required)}}}}}};
-}
-
 } // namespace
 
-QJsonArray lookupTools()
+QJsonArray lookupTools(Database::Kind kind)
 {
+    if (kind == Database::Kind::Generic)
+        return tableTools();
     const QJsonObject trials = parameter(u"list"_s, u"Trial codes. Leave out for all."_s);
     const QJsonObject years = parameter(u"list"_s, u"Harvest years, such as 2023 or 2020-2023. Leave out for all."_s);
     const QJsonObject locations = parameter(u"list"_s, u"Location names. Leave out for all."_s);
@@ -782,6 +795,8 @@ QJsonArray lookupTools()
 
 QString lookupOverview(Database &db)
 {
+    if (db.kind() == Database::Kind::Generic)
+        return tableOverview(db);
     const auto shorten = [](const QStringList &list, qsizetype most) {
         return list.size() > most ? list.first(most).join(u", "_s) + u" and %1 more"_s.arg(list.size() - most) : list.join(u", "_s);
     };
@@ -821,6 +836,8 @@ QString lookupOverview(Database &db)
 
 LookupResult runLookup(Database &db, const QString &tool, const QJsonObject &a, const Database::KeepGoing &keepGoing, const RowSink &all)
 {
+    if (db.kind() == Database::Kind::Generic)
+        return runTableLookup(db, tool, a, keepGoing, all);
     if (tool == "extract_data"_L1)
         return extractData(db, a, all);
     if (tool == "query"_L1)

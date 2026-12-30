@@ -1,18 +1,73 @@
 # WheatDB user guide
 
-Desktop database for a wheat breeding program.
+Desktop database for a wheat breeding program, or for any other tables of your own.
 
 ## Database files
 
 The default database is `~/BreedingDB/master_wheat.sqlite`. The **Database** button (or the File menu) can:
 
-- *New Database*: start an empty one, with the standard traits and markers.
+- *New Database*: start an empty one. Choose *Breeding program*, with the standard traits and markers, or *Generic*, for
+  tables of your own (see [Generic databases](#generic-databases)).
 - *Open Database* / *Open Recent*: switch to another file. The app reopens the last one used.
 - *Save As*: copy everything to a new file or folder and continue there. The earlier file stays as it was.
 - *Back Up Now*: save a dated copy in the `Backups` folder next to the database. It does not include picture files.
 
 Existing files are never overwritten. To go back to a backup, open it and use *Save As*. Move a database
 with *Save As* rather than in Finder while the app is open.
+
+## Generic databases
+
+*New Database* asks for the type of database, which cannot be changed later. A generic one has no breeding tables. It has the
+tabs **Tables**, **Charts**, **Analysis**, **R**, **Assistant**, **History** and **SQL**, and you decide which tables and columns
+there are.
+
+**Make a table from a file**: click *Import File*, or drop an `.xlsx`, `.xls` or `.csv` file on the Tables tab. Each column of the
+file gets a name and a type (text, number, whole number or date), which you can change, or is left out. **Define it yourself**:
+click *New Table* and list the columns.
+
+- *Identifies the row*: mark one or more columns that together are different in every row, such as a sample number, or box and
+  position. When you import into the table again, rows that are known by them are updated and others are added. Blank cells
+  change nothing. Without such a column, every import adds all its rows.
+- *Import into* chooses a table that is there. Columns with the same name are matched, and others become new columns.
+- Before anything is stored, all mistakes in the file are listed, such as text in a number column. If a column should keep such
+  text, choose the type *Text*. *File > Undo Last Import* takes the import back, with the tables and columns it made.
+- *Edit Table* renames the table, and adds, removes, renames, reorders or retypes columns. The rows stay. If some values do not
+  fit the new type, it tells you and changes nothing. After that, the last import of this table cannot be undone.
+- Double-click a row to edit it. A backup is made before a table or a column is deleted.
+- The names can be used in the SQL tab, in double quotes if they have spaces: `SELECT * FROM "Seed boxes"`. Tables made there
+  with `CREATE TABLE` appear in the Tables tab, too, but their columns can only be changed with SQL.
+
+### Choosing data
+
+Charts, Analysis, R and the reports of the Assistant share one choice of data, made on the left of each tab: the table, its rows,
+and the columns to use. To use only some rows, filter the table in the Tables tab or select rows there (Cmd/Ctrl- or
+Shift-click), and click *Use These Rows*. *Rows* on the left switches between these and all rows.
+
+To combine tables or calculate columns, make a view in the SQL tab. It can be chosen like a table:
+
+```sql
+CREATE VIEW "Yield per plant" AS SELECT *, "Yield" / "Plants" AS per_plant FROM "Field data"
+```
+
+### What you can do with it
+
+- **Charts**: box plots, histograms, scatter plots and more of any column with numbers, grouped by any other column.
+- **Analysis**: *Summary* gives the mean, SD, CV and quartiles, for all rows or each group. *Compare groups* is an analysis of
+  variance of one or two factors (*Compare* and *And*), with or without blocks. It gives means adjusted for unequal numbers of rows
+  (type II), the LSD, and letters if the groups differ. Check *Blocks are numbered within And* if, for example, each site has its
+  own reps 1 to 3: sites are then tested against their reps. *Correlations* compares all pairs of the checked columns.
+- **R**: scripts for ANOVA with Tukey groups, means with confidence intervals, mixed models (`lme4`), regression, and principal
+  components. They work with any table, and you can change them and save your own. See [R](#r).
+- **Assistant**: ask questions about your tables, or have a report written from the calculated results. As in breeding databases, it
+  can only read, and needs an AI service or a local program. See [Questions and reports](#questions-and-reports-with-an-ai).
+- **Labels** in the Tables tab makes labels for the selected, filtered or all rows, with any columns as text, QR code or Code 128.
+  See [Labels](#labels).
+- **Pictures** in the Tables tab shows or adds pictures of the selected row, or imports a folder whose file names contain what
+  identifies the row. If a row or table is deleted, its pictures move to the folder *Removed*. An import cannot be undone while
+  its rows have pictures.
+
+The remaining tabs, such as trials, pedigrees, crosses and seed, need a breeding database. Generic databases need WheatDB 0.3.0 or
+later.
 
 ## Working with tables
 
@@ -33,6 +88,7 @@ it will do with the file:
 
 | Drop on | Files | What happens |
 |---|---|---|
+| Tables (generic database) | a spreadsheet | imports it into a table |
 | any tab | a database (`.sqlite`, `.db`) | opens it |
 | Trials & Plots | a spreadsheet | asks if it is a new trial, data for this trial, phenotypes or Field Book results |
 | Trials & Plots | pictures of plots, or a folder with them | matches them to plots by file name |
