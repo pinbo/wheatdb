@@ -18,8 +18,8 @@ with *Save As* rather than in Finder while the app is open.
 ## Generic databases
 
 *New Database* asks for the type of database, which cannot be changed later. A generic one has no breeding tables. It has the
-tabs **Tables**, **Charts**, **Analysis**, **R**, **Assistant**, **History** and **SQL**, and you decide which tables and columns
-there are.
+tabs **Tables**, **Search**, **Charts**, **Analysis**, **R**, **Assistant**, **History** and **SQL**, and you decide which tables
+and columns there are.
 
 **Make a table from a file**: click *Import File*, or drop an `.xlsx`, `.xls` or `.csv` file on the Tables tab. Each column of the
 file gets a name and a type (text, number, whole number or date), which you can change, or is left out. **Define it yourself**:
@@ -40,8 +40,19 @@ click *New Table* and list the columns.
 ### Choosing data
 
 Charts, Analysis, R and the reports of the Assistant share one choice of data, made on the left of each tab: the table, its rows,
-and the columns to use. To use only some rows, filter the table in the Tables tab or select rows there (Cmd/Ctrl- or
-Shift-click), and click *Use These Rows*. *Rows* on the left switches between these and all rows.
+and the columns to use. To use only some rows, find them in the Search tab, or filter or select rows in the Tables tab
+(Cmd/Ctrl- or Shift-click) and click *Use These Rows*. *Rows* on the left switches between these and all rows.
+
+**Search** finds the rows of a table that meet all or any of your conditions (needs WheatDB 0.3.1 or later):
+
+- A condition is a column, a test and a value, such as *Yield is at least 6* or *Sown is between 2024-01-01..2024-06-30*.
+  *(any column)* looks for a text anywhere in the row.
+- *is one of* takes a list, for example a column pasted from Excel. Entries that are nowhere in the table are named, as they are
+  often misspelled. `red | blue` in *contains* finds either.
+- The buttons under the result open the found rows in Charts, Analysis, R or Assistant, make labels or export them. Filter the
+  result to use fewer rows, or select some and check *Use only the selected rows*. Double-click a row to edit it.
+- *Save* keeps the conditions under a name. A saved search is run again when you choose it, so it also finds newer rows.
+- Views cannot be searched. Give them a `WHERE` in the SQL tab instead.
 
 To combine tables or calculate columns, make a view in the SQL tab. It can be chosen like a table:
 

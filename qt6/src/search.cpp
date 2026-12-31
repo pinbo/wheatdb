@@ -1,5 +1,6 @@
 // Finding plots and lines, and the subset that analysis, charts and labels can use.
 #include "database.h"
+#include "rowreader.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -27,6 +28,11 @@ const QList<std::pair<Test, QString>> &tests()
     return list;
 }
 
+const QString anyColumn = u"any"_s; // key of the field for all columns of a table
+
+// What a value is compared with
+QVariant operand(const QString &text, const SearchField &field);
+
 double numberIn(const QString &text, const SearchField &field)
 {
     bool ok = false;
@@ -34,6 +40,16 @@ double numberIn(const QString &text, const SearchField &field)
     if (!ok || !std::isfinite(value))
         throw Error(u"%1: \"%2\" is not a number."_s.arg(field.name, text.trimmed()));
     return value;
+}
+
+QVariant operand(const QString &text, const SearchField &field)
+{
+    if (!field.date)
+        return field.number ? QVariant(numberIn(text, field)) : QVariant(text);
+    const QDate date = readDate(text.trimmed());
+    if (!date.isValid())
+        throw Error(field.name + u": \""_s + text.trimmed() + u"\" is not a date. Type it as 2024-05-31."_s);
+    return date.toString(Qt::ISODate);
 }
 
 QString jsonList(const QJsonArray &array)
@@ -66,8 +82,8 @@ QString conditionSql(const SearchField &field, const QString &expression, const 
     }
     case Test::Is:
     case Test::IsNot:
-        if (field.number) {
-            *values << numberIn(text, field);
+        if (field.number || field.date) {
+            *values << operand(text, field);
             return (c.test == Test::Is ? u"(%1) = ?"_s : u"(%1) IS NOT ?"_s).arg(expression);
         }
         *values << text;
@@ -76,7 +92,7 @@ QString conditionSql(const SearchField &field, const QString &expression, const 
     case Test::NotOneOf: {
         QJsonArray items;
         for (const QString &item : listItems(c.value))
-            items << (field.number ? QJsonValue(numberIn(item, field)) : QJsonValue(item));
+            items << QJsonValue::fromVariant(operand(item, field));
         if (items.isEmpty())
             throw Error(u"%1: the list is empty."_s.arg(field.name));
         *values << jsonList(items);
@@ -87,12 +103,21 @@ QString conditionSql(const SearchField &field, const QString &expression, const 
     case Test::AtMost:
     case Test::MoreThan:
     case Test::LessThan: {
-        *values << numberIn(text, field);
+        *values << operand(text, field);
         const QString op = c.test == Test::AtLeast ? u">="_s : c.test == Test::AtMost ? u"<="_s
                          : c.test == Test::MoreThan ? u">"_s : u"<"_s;
         return u"(%1) %2 ?"_s.arg(expression, op);
     }
     case Test::Between: {
+        if (field.date) {
+            static const QRegularExpression between(u"\\s*(?:\\.\\.|,|;|\\s-\\s|\\bto\\b|\\band\\b|\\s)\\s*"_s);
+            const QStringList ends = text.split(between, Qt::SkipEmptyParts);
+            if (ends.size() != 2)
+                throw Error(field.name + u": type the first and last date, such as 2024-01-01..2024-06-30."_s);
+            const QString a = operand(ends[0], field).toString(), b = operand(ends[1], field).toString();
+            *values << std::min(a, b) << std::max(a, b);
+            return u"(%1) BETWEEN ? AND ?"_s.arg(expression);
+        }
         static const QRegularExpression range(u"^\\s*(-?[\\d.eE+]+?)\\s*(?:\\.\\.|,|;|\\s-\\s|(?<=\\d)-|\\bto\\b|\\band\\b|\\s)\\s*(-?[\\d.eE+]+)\\s*$"_s);
         const QRegularExpressionMatch match = range.match(text);
         if (!match.hasMatch())
@@ -117,8 +142,17 @@ const QString plotTables = u"plots p CROSS JOIN trials t ON t.trial_id = p.trial
 
 } // namespace
 
-QString testName(Test test)
+QString testName(Test test, bool date)
 {
+    if (date) {
+        switch (test) {
+        case Test::AtLeast: return u"is on or after"_s;
+        case Test::AtMost: return u"is on or before"_s;
+        case Test::MoreThan: return u"is after"_s;
+        case Test::LessThan: return u"is before"_s;
+        default: break;
+        }
+    }
     for (const auto &[t, name] : tests()) {
         if (t == test)
             return name;
@@ -128,7 +162,9 @@ QString testName(Test test)
 
 QList<Test> testsFor(const SearchField &field)
 {
-    if (field.number)
+    if (field.key == anyColumn)
+        return {Test::Contains, Test::NotContains};
+    if (field.number || field.date)
         return {Test::AtLeast, Test::AtMost, Test::Between, Test::MoreThan, Test::LessThan, Test::Is, Test::IsNot,
                 Test::OneOf, Test::NotOneOf, Test::Blank, Test::NotBlank};
     return {Test::Contains, Test::NotContains, Test::Is, Test::IsNot, Test::OneOf, Test::NotOneOf, Test::Blank,
@@ -156,13 +192,20 @@ QJsonObject toJson(const Search &search)
     QJsonArray conditions;
     for (const SearchCondition &c : search.conditions)
         conditions << QJsonObject{{u"field"_s, c.field}, {u"test"_s, testName(c.test)}, {u"value"_s, c.value}};
-    return {{u"lines"_s, search.lines}, {u"conditions"_s, conditions}};
+    QJsonObject json{{u"lines"_s, search.lines}, {u"conditions"_s, conditions}};
+    if (!search.table.isEmpty()) {
+        json.insert(u"table"_s, search.table);
+        json.insert(u"any"_s, search.any);
+    }
+    return json;
 }
 
 Search searchFromJson(const QJsonObject &json)
 {
     Search search;
     search.lines = json[u"lines"_s].toBool();
+    search.table = json[u"table"_s].toString();
+    search.any = json[u"any"_s].toBool();
     for (const QJsonValue &v : json[u"conditions"_s].toArray()) {
         SearchCondition c{v[u"field"_s].toString(), Test::Contains, v[u"value"_s].toString()};
         for (const auto &[test, name] : tests()) {
@@ -486,4 +529,89 @@ QStringList foundColumns(const Database::SearchResult &found)
     for (const Trait &t : found.traits)
         columns << (t.unit.isEmpty() ? t.code : u"%1 (%2)"_s.arg(t.code, t.unit));
     return columns;
+}
+
+// ---- Tables of a generic database ----
+
+QList<SearchField> Database::tableSearchFields(const UserTable &table)
+{
+    QList<SearchField> fields;
+    if (table.columns.isEmpty())
+        return fields;
+    // All values of a row in one text. A function takes a limited number of columns at a time.
+    QStringList parts;
+    constexpr qsizetype most = 100;
+    for (qsizetype i = 0; i < table.columns.size(); i += most) {
+        QStringList names;
+        for (qsizetype c = i; c < std::min(i + most, table.columns.size()); ++c)
+            names << u"CAST("_s + quotedName(table.columns[c].name) + u" AS TEXT)"_s;
+        parts << u"COALESCE((SELECT group_concat(value, char(31)) FROM json_each(json_array("_s + names.join(u", "_s) + u"))), '')"_s;
+    }
+    fields << SearchField{anyColumn, u"(any column)"_s, SearchField::Line, false, 0, parts.join(u" || char(31) || "_s)};
+    for (const UserColumn &c : table.columns) {
+        SearchField field{u"column."_s + c.name, c.name, SearchField::Line, c.type == UserColumn::Number || c.type == UserColumn::Whole, 0,
+                          quotedName(c.name)};
+        field.date = c.type == UserColumn::Date;
+        fields << field;
+    }
+    return fields;
+}
+
+QStringList Database::tableSuggestions(const QString &table, const SearchField &field)
+{
+    if (field.number || field.date || field.key == anyColumn)
+        return {};
+    QStringList values;
+    // Long texts and columns that differ in every row are no use as a list.
+    for (const QVariantList &r : select(u"SELECT DISTINCT "_s + field.sql + u" FROM main."_s + quotedName(table) + u" WHERE "_s + field.sql
+                                        + u" <> '' AND length("_s + field.sql + u") <= 200 ORDER BY 1 LIMIT 5000"_s))
+        values << r[0].toString();
+    return values;
+}
+
+Database::TableSearch Database::searchTable(const Search &search)
+{
+    TableSearch found;
+    found.table = userTable(search.table);
+    const QList<SearchField> fields = tableSearchFields(found.table);
+    QStringList conditions;
+    for (const SearchCondition &c : search.conditions) {
+        const auto field = std::find_if(fields.cbegin(), fields.cend(), [&](const SearchField &f) { return f.key.compare(c.field, Qt::CaseInsensitive) == 0; });
+        if (field == fields.cend())
+            throw Error(u"The table "_s + found.table.name + u" has no column \""_s + c.field.section(u'.', 1) + u"\". Remove or change that condition."_s);
+        QString value = field->sql;
+        // SQL commands can put text into a column for numbers, and text is more than any number.
+        if (field->number && c.test != Test::Blank && c.test != Test::NotBlank)
+            value = u"CASE WHEN typeof("_s + value + u") IN ('integer', 'real') THEN "_s + value + u" END"_s;
+        else if (!field->number && field->key != anyColumn)
+            value = u"CAST("_s + value + u" AS TEXT)"_s;
+        conditions << u'(' + conditionSql(*field, value, c, &found.values) + u')';
+        // Entries of a list that are nowhere in the table are often misspelled.
+        if (c.test == Test::OneOf) {
+            QSet<QString> known;
+            each(u"SELECT DISTINCT lower("_s + field->sql + u") FROM main."_s + quotedName(found.table.name), {},
+                 [&](const QVariantList &r) { known.insert(r[0].toString()); });
+            for (const QString &item : listItems(c.value)) {
+                const bool there = field->number
+                    ? std::any_of(known.cbegin(), known.cend(), [n = numberIn(item, *field)](const QString &k) { return !k.isEmpty() && k.toDouble() == n; })
+                    : known.contains(operand(item, *field).toString().toLower());
+                if (!there)
+                    found.unknown << item;
+            }
+        }
+    }
+    if (!conditions.isEmpty())
+        found.where = u" WHERE "_s + conditions.join(search.any ? u" OR "_s : u" AND "_s);
+    const QString from = u"SELECT COUNT(*) FROM main."_s + quotedName(found.table.name);
+    found.all = scalar(from).toLongLong();
+    found.count = scalar(from + found.where, found.values).toLongLong();
+    return found;
+}
+
+void Database::foundTableRows(const TableSearch &found, const RowSink &sink)
+{
+    QStringList columns{u"rowid"_s};
+    for (const UserColumn &c : found.table.columns)
+        columns << quotedName(c.name);
+    each(u"SELECT "_s + columns.join(u", "_s) + u" FROM main."_s + quotedName(found.table.name) + found.where + u" ORDER BY rowid"_s, found.values, sink);
 }

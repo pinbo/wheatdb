@@ -614,3 +614,33 @@ void TableImportDialog::accept()
     text << u"\nFile > Undo Last Import takes this back."_s;
     showResult(parentWidget(), u"Import Complete"_s, text.join(u'\n'));
 }
+
+bool editUserRow(Database &db, const UserTable &table, qint64 id, QWidget *parent)
+{
+    QVariantList old(table.columns.size());
+    if (id && !attempt(parent, u"Database Error"_s, [&] { old = db.userRow(table, id); }))
+        return false;
+    QList<Field> fields;
+    for (int i = 0; i < table.columns.size(); ++i) {
+        const UserColumn &c = table.columns[i];
+        const Field::Kind kind = c.type == UserColumn::Number ? Field::Real
+            : c.type == UserColumn::Whole                      ? Field::Integer
+            : c.type == UserColumn::Date                       ? Field::Date
+                                                               : Field::Text;
+        fields << Field{QString::number(i), c.name, kind, old[i], {}, c.required || c.key};
+    }
+    // The window stays open with what was typed if it cannot be saved.
+    while (true) {
+        FormDialog dialog(id ? u"Edit Row"_s : u"Add Row"_s, fields, parent);
+        if (dialog.exec() != QDialog::Accepted)
+            return false;
+        QVariantList values;
+        for (Field &field : fields) {
+            field.value = dialog.values().value(field.key);
+            values << field.value;
+        }
+        if (attempt(parent, u"Save Error"_s, [&] { db.saveUserRow(table, id, values); }))
+            break;
+    }
+    return true;
+}

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(WheatDB VERSION 0.3.0 LANGUAGES CXX)
+project(WheatDB VERSION 0.3.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -110,7 +110,9 @@ qt_add_executable(WheatDB
     src/fieldmap.cpp src/fieldmap.h
     src/lineprofile.cpp src/lineprofile.h
     src/rpage.cpp src/rpage.h
+    src/conditionlist.cpp src/conditionlist.h
     src/searchpage.cpp src/searchpage.h
+    src/tablesearchpage.cpp src/tablesearchpage.h
     src/sqlpage.cpp src/sqlpage.h
     src/tabledialogs.cpp src/tabledialogs.h
     src/tablespage.cpp src/tablespage.h

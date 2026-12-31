@@ -438,6 +438,19 @@ public:
     QString chosenTable() const { return m_chosenTable; }            // empty if no rows are chosen
     DataChoice &dataChoice() { return m_choice; }
 
+    // Finding rows of a table by conditions. Views have no numbered rows, so they cannot be searched.
+    struct TableSearch {
+        UserTable table;
+        QString where; // for SQL, with these values
+        QVariantList values;
+        qint64 count = 0, all = 0;
+        QStringList unknown; // entries of lists that are not in the table
+    };
+    QList<SearchField> tableSearchFields(const UserTable &table);
+    QStringList tableSuggestions(const QString &table, const SearchField &field); // values in use
+    TableSearch searchTable(const Search &search);
+    void foundTableRows(const TableSearch &found, const RowSink &sink); // the number, then the values
+
     SqlLog &sqlLog() { return m_log; }
     Rows tableColumns(); // table, column and type
 

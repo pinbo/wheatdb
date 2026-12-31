@@ -2210,6 +2210,86 @@ private slots:
         QVERIFY(db.chosenTable().isEmpty() && !db.dataChoice().chosenRows);
     }
 
+    void tableSearch()
+    {
+        Database db(newPath(u".sqlite"_s));
+        db.createNew(newPath(u".sqlite"_s), Database::Kind::Generic);
+        const QString name = u"Seed \"box\" %1"_s;
+        UserTable t{name, {{u"Code"_s, UserColumn::Text, false, true}, {u"Note %2 \"x\"?"_s}, {u"Weight"_s, UserColumn::Number}, {u"Added"_s, UserColumn::Date}}};
+        db.createUserTable(t);
+        db.saveUserRow(t, 0, {u"007"_s, u"Red_1 100%"_s, 5, u"2024-01-05"_s});
+        db.saveUserRow(t, 0, {u"8"_s, u"red x1"_s, 12.5, u"2024-03-01"_s});
+        db.saveUserRow(t, 0, {u"9"_s, {}, {}, {}});
+        db.saveUserRow(t, 0, {u"Ä-10"_s, u"blue"_s, 100, u"2023-12-31"_s});
+        using C = SearchCondition;
+        const auto ids = [&](const QList<C> &conditions, bool any = false) {
+            Search search;
+            search.table = name.toUpper();
+            search.conditions = conditions;
+            search.any = any;
+            const Database::TableSearch found = db.searchTable(search);
+            QList<qint64> rows;
+            db.foundTableRows(found, [&](const QVariantList &row) { rows << row[0].toLongLong(); });
+            return found.count == rows.size() && found.all == 4 ? rows : QList<qint64>{-1};
+        };
+        using L = QList<qint64>;
+        const QString note = u"column.Note %2 \"x\"?"_s, code = u"column.Code"_s, weight = u"column.weight"_s, added = u"column.Added"_s;
+        QCOMPARE(ids({}), (L{1, 2, 3, 4}));
+        QCOMPARE(ids({{note, C::Contains, u"RED"_s}}), (L{1, 2}));
+        QCOMPARE(ids({{note, C::Contains, u"d_1"_s}}), L{1});     // no wildcards
+        QCOMPARE(ids({{note, C::Contains, u"0% | blue"_s}}), (L{1, 4}));
+        QCOMPARE(ids({{note, C::NotContains, u"red"_s}}), (L{3, 4})); // a blank does not contain it either
+        QCOMPARE(ids({{code, C::Is, u"7"_s}}), L());              // text stays as it is
+        QCOMPARE(ids({{code, C::OneOf, u"007, 9\n55"_s}}), (L{1, 3}));
+        QCOMPARE(ids({{code, C::NotOneOf, u"007;9"_s}}), (L{2, 4}));
+        QCOMPARE(ids({{weight, C::AtLeast, u"12.5"_s}}), (L{2, 4})); // as numbers
+        QCOMPARE(ids({{weight, C::Between, u"5..13"_s}}), (L{1, 2}));
+        QCOMPARE(ids({{weight, C::OneOf, u"5.0, 100"_s}}), (L{1, 4}));
+        QCOMPARE(ids({{weight, C::Blank, {}}}), L{3});
+        QCOMPARE(ids({{added, C::AtLeast, u"1/5/2024"_s}}), (L{1, 2}));
+        QCOMPARE(ids({{added, C::LessThan, u"2024-01-05"_s}}), L{4});
+        QCOMPARE(ids({{added, C::Between, u"2024-01-31 to 2023-12-01"_s}}), (L{1, 4}));
+        QCOMPARE(ids({{added, C::Is, u"2024/3/1"_s}}), L{2});
+        QCOMPARE(ids({{note, C::Contains, u"red"_s}, {weight, C::MoreThan, u"10"_s}}), L{2});
+        QCOMPARE(ids({{note, C::Contains, u"red"_s}, {weight, C::Blank, {}}}, true), (L{1, 2, 3}));
+        QCOMPARE(ids({{u"any"_s, C::Contains, u"2024-03"_s}}), L{2});
+        QCOMPARE(ids({{u"any"_s, C::Contains, u"100"_s}}), (L{1, 4}));
+        QCOMPARE(ids({{u"any"_s, C::NotContains, u"red"_s}}), (L{3, 4}));
+        for (const C &bad : {C{weight, C::AtLeast, u"heavy"_s}, C{added, C::Is, u"soon"_s}, C{added, C::Between, u"2024-01-01"_s}, C{u"column.Gone"_s, C::Is, u"1"_s},
+                             C{code, C::Is, u" "_s}})
+            QVERIFY_THROWS_EXCEPTION(Error, ids({bad}));
+        Search search;
+        search.table = name;
+        search.any = true;
+        search.conditions = {{code, C::OneOf, u"9, X1, x2"_s}, {weight, C::OneOf, u"5, 6"_s}};
+        QCOMPARE(db.searchTable(search).unknown, (QStringList{u"X1"_s, u"x2"_s, u"6"_s}));
+        const Search copy = searchFromJson(toJson(search));
+        QVERIFY(copy.table == name && copy.any && copy.conditions.size() == 2 && copy.conditions[0].test == C::OneOf);
+        const QList<SearchField> fields = db.tableSearchFields(t);
+        QCOMPARE(fields.size(), 5);
+        QCOMPARE(db.tableSuggestions(name, fields[2]), (QStringList{u"Red_1 100%"_s, u"blue"_s, u"red x1"_s}));
+        QVERIFY(db.tableSuggestions(name, fields[0]).isEmpty() && db.tableSuggestions(name, fields[3]).isEmpty());
+        QVERIFY(testsFor(fields[4]).contains(C::Between));
+        QCOMPARE(testName(C::AtLeast, true), u"is on or after"_s);
+
+        // Text that an SQL command put into a column for numbers is not a large number
+        db.runManually(u"CREATE TABLE loose (n REAL); INSERT INTO loose VALUES (5), ('abc'), (50)"_s, {}, [](const auto &) { return true; });
+        search = {false, {{u"column.n"_s, C::AtLeast, u"10"_s}}, u"loose"_s};
+        QCOMPARE(db.searchTable(search).count, 1);
+
+        // More columns than a function of SQLite takes
+        UserTable wide{u"wide"_s, {}};
+        for (int i = 0; i < 450; ++i)
+            wide.columns << UserColumn{u"c%1"_s.arg(i)};
+        db.createUserTable(wide);
+        QVariantList row(450);
+        row[449] = u"needle"_s;
+        db.saveUserRow(wide, 0, row);
+        db.saveUserRow(wide, 0, QVariantList(450, u"hay"_s));
+        search = {false, {{u"any"_s, C::Contains, u"needle"_s}}, u"wide"_s};
+        QCOMPARE(db.searchTable(search).count, 1);
+    }
+
     void rowPictures()
     {
         const QString path = newPath(u".sqlite"_s);

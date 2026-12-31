@@ -1,5 +1,6 @@
 #include "searchpage.h"
 
+#include "conditionlist.h"
 #include "labeldialog.h"
 #include "lineprofile.h"
 #include "settings.h"
@@ -7,7 +8,6 @@
 
 #include <QCheckBox>
 #include <QComboBox>
-#include <QCompleter>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -16,11 +16,6 @@
 #include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QScrollArea>
-#include <QSignalBlocker>
-#include <QStandardItemModel>
-#include <QStringListModel>
-#include <QToolButton>
 #include <QVBoxLayout>
 
 using namespace Qt::StringLiterals;
@@ -64,12 +59,15 @@ SearchPage::SearchPage(Database &db) : Page(db)
     addButton(top, u"Save..."_s, [this] { saveSearch(); });
     top->addWidget(m_deleteSaved);
 
-    auto *conditions = new QWidget;
-    m_conditions = new QVBoxLayout(conditions);
-    m_conditions->setContentsMargins(0, 0, 0, 0);
+    m_conditions = new ConditionList([this](const SearchField &field) {
+        QStringList values;
+        attempt(this, u"Database Error"_s, [&] { values = m_db.searchSuggestions(field); });
+        return values;
+    });
+    connect(m_conditions, &ConditionList::searchRequested, this, [this] { find(); });
 
     auto *buttons = new QHBoxLayout;
-    addButton(buttons, u"Add Condition"_s, [this] { addCondition(); });
+    addButton(buttons, u"Add Condition"_s, [this] { m_conditions->add(); });
     addButton(buttons, u"Clear"_s, [this] { showSearch({m_kind->currentData().toBool(), {}}); });
     QPushButton *search = addButton(buttons, u"Search"_s, [this] { find(); });
     search->setDefault(true);
@@ -119,7 +117,7 @@ SearchPage::SearchPage(Database &db) : Page(db)
 
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(top);
-    layout->addWidget(conditions);
+    layout->addWidget(m_conditions);
     layout->addLayout(buttons);
     layout->addWidget(m_table, 1);
     layout->addLayout(results);
@@ -129,155 +127,31 @@ SearchPage::SearchPage(Database &db) : Page(db)
 
 void SearchPage::refresh()
 {
-    const Search current = currentSearch();
-    attempt(this, u"Database Error"_s, [this] { m_fields = m_db.searchFields(true); });
-    showSearch(current); // with new traits and markers
+    QList<SearchField> fields;
+    if (attempt(this, u"Database Error"_s, [&] { fields = m_db.searchFields(true); })) // with new traits and markers
+        m_conditions->setFields(fields, {u"Line"_s, u"Trial"_s, u"Plot"_s, u"Trait"_s, u"Marker"_s});
     if (m_searched)
         find(true);
-}
-
-void SearchPage::fillFields(QComboBox *box)
-{
-    static const QStringList groups{u"Line"_s, u"Trial"_s, u"Plot"_s, u"Trait"_s, u"Marker"_s};
-    auto *model = qobject_cast<QStandardItemModel *>(box->model());
-    int level = -1;
-    for (const SearchField &f : std::as_const(m_fields)) {
-        if (f.level != level) {
-            level = f.level;
-            box->addItem(groups[level].toUpper());
-            model->item(box->count() - 1)->setFlags(Qt::NoItemFlags); // a heading
-        }
-        box->addItem(f.name, f.key);
-    }
-}
-
-void SearchPage::addCondition(const SearchCondition &condition)
-{
-    Row row;
-    row.widget = new QWidget;
-    auto *layout = new QHBoxLayout(row.widget);
-    layout->setContentsMargins(0, 0, 0, 0);
-    row.field = new QComboBox;
-    row.field->setEditable(true); // to find one of many traits and markers by typing
-    row.field->setInsertPolicy(QComboBox::NoInsert);
-    row.field->setMinimumContentsLength(26);
-    row.field->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    row.field->setMaxVisibleItems(30);
-    fillFields(row.field);
-    row.field->completer()->setCompletionMode(QCompleter::PopupCompletion);
-    row.field->completer()->setFilterMode(Qt::MatchContains);
-    row.test = new QComboBox;
-    row.test->setMinimumContentsLength(14);
-    row.value = new QLineEdit;
-    row.value->setMaxLength(10'000'000); // for long lists
-    auto *remove = new QToolButton;
-    remove->setText(u"✕"_s);
-    remove->setToolTip(u"Remove this condition"_s);
-    layout->addWidget(row.field);
-    layout->addWidget(row.test);
-    layout->addWidget(row.value, 1);
-    layout->addWidget(remove);
-
-    const int place = condition.field.isEmpty() ? 1 : row.field->findData(condition.field);
-    if (place < 0) { // not in this database: kept, so that searching tells what is missing
-        row.field->addItem(condition.field.section(u'.', 1), condition.field);
-        row.field->setCurrentIndex(row.field->count() - 1);
-    } else {
-        row.field->setCurrentIndex(place);
-    }
-    m_conditions->addWidget(row.widget);
-    m_rows << row;
-    fieldChanged(row);
-    if (!condition.field.isEmpty()) {
-        row.test->setCurrentIndex(std::max(0, row.test->findData(int(condition.test))));
-        row.value->setText(condition.value);
-    }
-    connect(row.field, &QComboBox::currentIndexChanged, this, [this, row] { fieldChanged(row); });
-    connect(row.field->lineEdit(), &QLineEdit::editingFinished, this, [row] { // back to the name of the chosen one
-        const int typed = row.field->findText(row.field->currentText(), Qt::MatchFixedString);
-        if (typed >= 0 && row.field->itemData(typed).isValid())
-            row.field->setCurrentIndex(typed);
-        row.field->setEditText(row.field->itemText(row.field->currentIndex()));
-    });
-    connect(row.test, &QComboBox::currentIndexChanged, this, [row] {
-        const auto test = SearchCondition::Test(row.test->currentData().toInt());
-        row.value->setEnabled(needsValue(test));
-        row.value->setPlaceholderText(test == SearchCondition::OneOf || test == SearchCondition::NotOneOf
-                                              ? u"Paste a list, for example a column from Excel, or type names with commas"_s
-                                      : test == SearchCondition::Between ? u"80..95"_s
-                                      : test == SearchCondition::Contains ? u"TAM | Jagger finds either"_s : QString());
-        // Suggestions replace the whole text, which would lose a list.
-        if (row.value->completer())
-            row.value->completer()->setCompletionMode(test == SearchCondition::OneOf || test == SearchCondition::NotOneOf
-                                                          ? QCompleter::InlineCompletion : QCompleter::PopupCompletion);
-    });
-    emit row.test->currentIndexChanged(row.test->currentIndex());
-    connect(row.value, &QLineEdit::returnPressed, this, [this] { find(); });
-    connect(remove, &QToolButton::clicked, this, [this, widget = row.widget] { removeCondition(widget); });
-}
-
-void SearchPage::removeCondition(QWidget *widget)
-{
-    m_rows.removeIf([widget](const Row &r) { return r.widget == widget; });
-    m_conditions->removeWidget(widget);
-    widget->hide();
-    widget->deleteLater();
-}
-
-void SearchPage::fieldChanged(const Row &row)
-{
-    const QString key = row.field->currentData().toString();
-    SearchField field;
-    for (const SearchField &f : std::as_const(m_fields)) {
-        if (f.key == key)
-            field = f;
-    }
-    const QVariant before = row.test->currentData();
-    row.test->clear();
-    for (SearchCondition::Test test : testsFor(field))
-        row.test->addItem(testName(test), int(test));
-    row.test->setCurrentIndex(std::max(0, row.test->findData(before)));
-
-    delete row.value->completer();
-    QStringList values;
-    if (!field.key.isEmpty())
-        attempt(this, u"Database Error"_s, [&] { values = m_db.searchSuggestions(field); });
-    if (!values.isEmpty()) {
-        auto *completer = new QCompleter(values, row.value);
-        completer->setCaseSensitivity(Qt::CaseInsensitive);
-        completer->setFilterMode(Qt::MatchContains);
-        completer->setMaxVisibleItems(12);
-        row.value->setCompleter(completer);
-    }
 }
 
 Search SearchPage::currentSearch() const
 {
     Search search;
     search.lines = m_kind->currentData().toBool();
-    for (const Row &row : m_rows) {
-        search.conditions << SearchCondition{row.field->currentData().toString(),
-                                             SearchCondition::Test(row.test->currentData().toInt()), row.value->text()};
-    }
+    search.conditions = m_conditions->conditions();
     return search;
 }
 
 void SearchPage::showSearch(const Search &search)
 {
-    while (!m_rows.isEmpty())
-        removeCondition(m_rows.last().widget);
     m_kind->setCurrentIndex(search.lines ? 1 : 0);
-    for (const SearchCondition &c : search.conditions)
-        addCondition(c);
-    if (m_rows.isEmpty())
-        addCondition();
+    m_conditions->setConditions(search.conditions);
 }
 
 void SearchPage::find(bool quiet)
 {
     Search search = currentSearch();
-    // A line that was not filled in yet is no condition.
-    search.conditions.removeIf([](const SearchCondition &c) { return needsValue(c.test) && c.value.trimmed().isEmpty(); });
+    search.conditions = m_conditions->filledConditions();
     QGuiApplication::setOverrideCursor(Qt::WaitCursor);
     const auto action = [&] {
         m_found = m_db.search(search);

@@ -27,6 +27,9 @@ private:
     QRadioButton *m_import, *m_define;
 };
 
+// A form for a row, or for a new one if id is 0. False if nothing was saved.
+bool editUserRow(Database &db, const UserTable &table, qint64 id, QWidget *parent);
+
 // The name and columns of a new table, or of one that is changed.
 class TableDialog : public QDialog {
     Q_OBJECT

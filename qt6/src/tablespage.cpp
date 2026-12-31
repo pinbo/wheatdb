@@ -198,32 +198,8 @@ void TablesPage::deleteTable()
 
 void TablesPage::editRow(qint64 id)
 {
-    QVariantList old(m_current.columns.size());
-    if (id && !attempt(this, u"Database Error"_s, [&] { old = m_db.userRow(m_current, id); }))
-        return;
-    QList<Field> fields;
-    for (int i = 0; i < m_current.columns.size(); ++i) {
-        const UserColumn &c = m_current.columns[i];
-        const Field::Kind kind = c.type == UserColumn::Number ? Field::Real
-            : c.type == UserColumn::Whole                      ? Field::Integer
-            : c.type == UserColumn::Date                       ? Field::Date
-                                                               : Field::Text;
-        fields << Field{QString::number(i), c.name, kind, old[i], {}, c.required || c.key};
-    }
-    // The window stays open with what was typed if it cannot be saved.
-    while (true) {
-        FormDialog dialog(id ? u"Edit Row"_s : u"Add Row"_s, fields, this);
-        if (dialog.exec() != QDialog::Accepted)
-            return;
-        QVariantList values;
-        for (Field &field : fields) {
-            field.value = dialog.values().value(field.key);
-            values << field.value;
-        }
-        if (attempt(this, u"Save Error"_s, [&] { m_db.saveUserRow(m_current, id, values); }))
-            break;
-    }
-    emit changed();
+    if (editUserRow(m_db, m_current, id, this))
+        emit changed();
 }
 
 void TablesPage::deleteRows()

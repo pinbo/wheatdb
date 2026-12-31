@@ -14,6 +14,7 @@
 #include "settings.h"
 #include "sqlpage.h"
 #include "tabledialogs.h"
+#include "tablesearchpage.h"
 #include "tablespage.h"
 #include "trialpages.h"
 #include "widgets.h"
@@ -273,11 +274,12 @@ void MainWindow::buildPages()
         m_tables = nullptr;
         if (generic) {
             m_tables = new TablesPage(m_db);
+            auto *search = new TableSearchPage(m_db);
             auto *charts = new DataChartsPage(m_db);
             auto *analysis = new DataAnalysisPage(m_db);
             auto *r = new RPage(m_db);
             auto *assistant = new AssistantPage(m_db);
-            addPages({{m_tables, u"Tables"_s}, {charts, u"Charts"_s}, {analysis, u"Analysis"_s}, {r, u"R"_s}, {assistant, u"Assistant"_s},
+            addPages({{m_tables, u"Tables"_s}, {search, u"Search"_s}, {charts, u"Charts"_s}, {analysis, u"Analysis"_s}, {r, u"R"_s}, {assistant, u"Assistant"_s},
                       {new HistoryPage(m_db), u"History"_s}, {new SqlPage(m_db), u"SQL"_s}});
             const QList<std::pair<QString, Page *>> work{{u"Charts"_s, charts}, {u"Analysis"_s, analysis}, {u"R"_s, r}, {u"Assistant"_s, assistant}};
             for (const auto &[name, page] : work) {
@@ -288,14 +290,16 @@ void MainWindow::buildPages()
                     }
                 });
             }
-            connect(m_tables, &TablesPage::workRequested, this, [this, work](const QString &tab) {
+            const auto open = [this, work](const QString &tab) {
                 for (const auto &[name, page] : work)
                     m_stale.insert(page);
                 for (const auto &[name, page] : work) {
                     if (name == tab)
                         m_tabs->setCurrentWidget(page);
                 }
-            });
+            };
+            connect(m_tables, &TablesPage::workRequested, this, open);
+            connect(search, &TableSearchPage::workRequested, this, open);
         } else {
             auto *germplasm = new GermplasmPage(m_db);
             auto *pedigree = new PedigreePage(m_db);

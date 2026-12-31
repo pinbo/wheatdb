@@ -65,7 +65,7 @@ DataChooser::DataChooser(Database &db, int parts, QWidget *parent) : QWidget(par
         box->setMinimumContentsLength(16);
     }
     m_table->setToolTip(u"Tables, and views that you made with CREATE VIEW in the SQL tab"_s);
-    m_rows->setToolTip(u"To use only some rows, filter or select them in the Tables tab and click Use These Rows there"_s);
+    m_rows->setToolTip(u"To use only some rows, find them in the Search tab, or select them in the Tables tab and click Use These Rows there"_s);
     connect(m_table, &QComboBox::activated, this, [this] {
         DataChoice &choice = m_db.dataChoice();
         choice.table = m_table->currentData().toString();

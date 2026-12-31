@@ -14,6 +14,7 @@ struct SearchField {
     bool number = false;
     qint64 id = 0; // of the trait or marker
     QString sql;   // the value, where g, t, l and p are the line, trial, location and plot
+    bool date = false;
 };
 
 struct SearchCondition {
@@ -25,7 +26,7 @@ struct SearchCondition {
     QString value;
 };
 
-QString testName(SearchCondition::Test test);
+QString testName(SearchCondition::Test test, bool date = false);
 QList<SearchCondition::Test> testsFor(const SearchField &field);
 bool needsValue(SearchCondition::Test test);
 
@@ -37,6 +38,9 @@ QStringList listItems(const QString &text);
 struct Search {
     bool lines = false; // instead of plots
     QList<SearchCondition> conditions;
+    // In a generic database: rows of this table that meet all or any of the conditions.
+    QString table = {};
+    bool any = false;
 };
 
 QJsonObject toJson(const Search &search);
